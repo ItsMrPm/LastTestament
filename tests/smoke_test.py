@@ -1,242 +1,286 @@
-"""Headless smoke tests for The Last Testament 2D.
+"""Headless smoke tests for The Last Testament (first-person build).
 
-Run:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python tests/smoke_test.py
-(uses stdlib unittest; no display or audio hardware needed)
+Run:  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pytest tests/ -q
 """
+import math
 import os
 import sys
+import unittest
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pygame
+pygame.init()
+pygame.display.set_mode((320, 180))
 
-import main as game_main
-from main import Game
-import world
-
-
-def step_frames(game, seconds, inp_fn=None):
-    dt = 1 / 60
-    t = 0.0
-    while t < seconds:
-        inp = inp_fn(t) if inp_fn else {}
-        game.step(dt, inp)
-        t += dt
+import main as M
 
 
-def teleport(game, x, y):
-    game.player.pos = pygame.Vector2(x, y)
-    game.player.vel = pygame.Vector2(0, 0)
-    step_frames(game, 0.25)
+def run(g, secs, held=(), pressed=()):
+    """Step the game `secs` seconds; pressed intents fire on frame 0 only."""
+    steps = max(1, int(secs * 30))
+    for i in range(steps):
+        g.step(1 / 30, set(held), set(pressed) if i == 0 else set())
 
 
-def talk_through(game, max_pages=12):
-    pages = 0
-    while game.mode == "dialogue" and pages < max_pages:
-        if game._dlg_choices_now():
-            break
-        game.advance_dialogue()
-        pages += 1
-    return pages
-
-
-class SmokeTests(unittest.TestCase):
+class TestGame(unittest.TestCase):
     def setUp(self):
-        self.game = Game()
-        self.game.start_new_game()
+        if os.path.exists(M.SAVE_PATH):
+            os.remove(M.SAVE_PATH)
+        self.g = M.Game(sfx=None)
+        self.g.new_game()
 
     def tearDown(self):
-        path = game_main._save_path()
-        if os.path.exists(path):
-            os.remove(path)
+        if os.path.exists(M.SAVE_PATH):
+            os.remove(M.SAVE_PATH)
 
-    def test_boot_and_movement(self):
-        g = self.game
-        self.assertEqual(g.mode, "playing")
-        self.assertGreater(len(world.SOLIDS), 10)
-        x0 = g.player.pos.x
-        step_frames(g, 0.8, lambda t: {"right": True})
-        self.assertGreater(g.player.pos.x, x0 + 80)
-        # jump leaves the ground and lands again
-        gy = g.player.pos.y
-        airborne = False
-        dt = 1 / 60
-        for i in range(90):
-            g.step(dt, {"jump": i == 0})
-            if not g.player.on_ground:
-                airborne = True
-            if airborne and g.player.on_ground and i > 10:
+    def test_new_game_state(self):
+        g = self.g
+        self.assertEqual(g.mode, "play")
+        self.assertEqual(g.area, "crypt")
+        gx, gy = g.player_cell()
+        self.assertEqual((gx, gy), (3, 2))
+        self.assertGreater(len(g.enemies), 0)  # skeletons spawned
+        self.assertTrue(any(n[0] == "marigold" for n in g.npcs))
+
+    def test_move_and_turn(self):
+        g = self.g
+        x0 = g.px
+        run(g, 0.6, held={"fwd"})
+        self.assertGreater(g.px, x0)  # walked east
+        a0 = g.ang
+        run(g, 0.3, held={"turnl"})
+        self.assertLess(g.ang, a0)
+        # wall collision: run north into wall for a while, y must stay > 1.2
+        g.ang = -math.pi / 2
+        run(g, 1.5, held={"fwd"})
+        self.assertGreater(g.py, 1.2)
+
+    def test_roll_iframes(self):
+        g = self.g
+        run(g, 0.05, pressed={"roll"})
+        self.assertGreater(g.roll_t, 0)
+        hp = g.hp
+        self.assertFalse(g.damage_player(50))  # i-frames eat the hit
+        self.assertEqual(g.hp, hp)
+        run(g, 0.6)
+        self.assertEqual(g.roll_t, 0)
+
+    def test_kill_skeleton_souls(self):
+        g = self.g
+        sk = next(e for e in g.enemies if e.kind == "skeleton")
+        g.px, g.py = sk.x - 1.3, sk.y
+        g.ang = 0.0
+        souls0 = g.souls
+        sk.aggro = False
+        for _ in range(60):
+            if sk.dead:
                 break
-        self.assertTrue(airborne)
-        self.assertTrue(g.player.on_ground)
+            g.stam = g.stam_max()
+            if not g.atk:
+                g.step(1 / 30, {"fwd"}, {"attack"})
+            else:
+                g.step(1 / 30, {"fwd"}, set())
+            # keep glued to the skeleton
+            g.px, g.py = sk.x - 1.2, sk.y
+            g.ang = 0.0
+        self.assertTrue(sk.dead)
+        self.assertGreater(g.souls, souls0)
 
-    def test_intro_and_moses_quests(self):
-        g = self.game
-        teleport(g, -190, 420)  # near Marigold
-        self.assertEqual(g.near[0], "npc")
-        g.try_interact()
-        self.assertEqual(g.mode, "dialogue")
-        talk_through(g)
-        self.assertEqual(g.mode, "playing")
-        self.assertTrue(g.flags["intro_done"])
-        # Moses at the west bank
-        teleport(g, 1400, 445)
-        self.assertEqual(g.near[0], "npc")
-        g.try_interact()
-        talk_through(g)
-        self.assertTrue(g.flags["ward_open"])
-        # ward solid no longer present
-        self.assertNotIn(world.WARD_RECT, g.solids_now())
+    def test_block_reduces(self):
+        g = self.g
+        g.step(1 / 30, {"block"}, set())
+        hp = g.hp
+        g.damage_player(40)
+        self.assertGreater(g.hp, hp - 15)  # blocked to ~22%
+        self.assertLess(g.hp, hp)
 
-    def test_merchant_shard(self):
-        g = self.game
-        p = g.player
-        self.assertEqual(p.estus_max, 3)
-        teleport(g, 330, 420)  # near Ali Daei
-        self.assertEqual(g.near[0], "npc")
-        p.souls = 100
-        g.try_interact()
-        talk_through(g)  # stops at choice page
-        self.assertTrue(g._dlg_choices_now())
-        g._dialogue_choice(0)  # not enough souls -> no buy
-        self.assertEqual(p.estus_max, 3)
-        # now afford it
-        p.souls = 700
-        teleport(g, 330, 420)
-        g.try_interact()
-        talk_through(g)
-        g._dialogue_choice(0)
-        self.assertEqual(p.estus_max, 4)
-        self.assertEqual(p.souls, 200)
+    def test_estus(self):
+        g = self.g
+        g.hp = 10
+        e0 = g.estus
+        run(g, 0.05, pressed={"estus"})
+        run(g, 1.4)
+        self.assertGreater(g.hp, 10)
+        self.assertEqual(g.estus, e0 - 1)
 
-    def test_bonfire_rest_and_level(self):
-        g = self.game
-        p = g.player
-        p.hp = 50.0
-        p.estus = 0
-        p.souls = 1000
-        teleport(g, 95, 420)
-        self.assertEqual(g.near[0], "bonfire")
-        g.try_interact()
-        self.assertEqual(g.mode, "bonfire")
-        g.ui_action("bonfire_rest")
-        self.assertEqual(p.hp, p.max_hp)
-        self.assertEqual(p.estus, p.estus_max)
-        vit0, lvl0 = p.vit, p.level
-        g.ui_action("bonfire_vit")
-        self.assertEqual(p.vit, vit0 + 1)
-        self.assertEqual(p.level, lvl0 + 1)
-        g.ui_action("bonfire_leave")
-        self.assertEqual(g.mode, "playing")
+    def test_bonfire_and_level(self):
+        g = self.g
+        g.souls = 2000
+        g.px, g.py = 8.5, 3.5  # south of bonfire (8,2), face north
+        g.ang = -math.pi / 2
+        run(g, 0.05, pressed={"interact"})
+        self.assertEqual(g.sub, "bonfire")
+        self.assertEqual(g.hp, g.hp_max())
+        run(g, 0.05, pressed={"num1"})
+        self.assertEqual(g.vit, 1)
+        run(g, 0.05, pressed={"interact"})
+        self.assertEqual(g.sub, "explore")
 
-    def test_estus_drink(self):
-        g = self.game
-        p = g.player
-        p.hp = p.max_hp * 0.4
-        hp0 = p.hp
-        step_frames(g, 1.4, lambda t: {"estus": t < 0.02})
-        self.assertGreater(p.hp, hp0 + 100)
+    def test_moses_ward(self):
+        g = self.g
+        g.px, g.py = 11.5, 2.5  # west of Moses (12,2)
+        g.ang = 0.0
+        self.assertTrue(g.is_solid(11, 4))  # ward locked
+        run(g, 0.05, pressed={"interact"})
+        self.assertEqual(g.sub, "dialogue")
+        for _ in range(6):
+            run(g, 0.05, pressed={"confirm"})
+        self.assertEqual(g.sub, "explore")
+        self.assertTrue(g.flags.get("ward_open"))
+        self.assertFalse(g.is_solid(11, 4))
 
-    def test_combat_kill_hollow(self):
-        g = self.game
-        p = g.player
-        p.god = True
-        souls0 = p.souls
-        target = next(e for e in g.enemies if e.kind == "hollow")
-        teleport(g, target.pos.x - 46, target.pos.y)
-        p.face = 1
-        t = 0.0
-        while not target.dead and t < 12.0:
-            g.step(1 / 60, {"attack_light": int(t * 60) % 30 == 0})
-            t += 1 / 60
-        p.god = False
-        self.assertTrue(target.dead)
-        self.assertGreater(p.souls, souls0)
+    def test_dio_choice_accept(self):
+        g = self.g
+        dio = next(t for t in g.npcs if t[0] == "dio")
+        g.px, g.py = dio[1] - 1.2, dio[2]
+        g.ang = 0.0
+        run(g, 0.05, pressed={"interact"})
+        self.assertEqual(g.sub, "dialogue")
+        for _ in range(3):
+            run(g, 0.05, pressed={"confirm"})  # to last line (choice page)
+        run(g, 0.05, pressed={"num1"})
+        self.assertTrue(g.flags.get("dio_help"))
+        # accept -> follow-up dialogue; advance to close
+        for _ in range(3):
+            run(g, 0.05, pressed={"confirm"})
+        self.assertEqual(g.sub, "explore")
 
-    def test_boss_gate_and_kill(self):
-        g = self.game
-        p = g.player
-        souls0 = p.souls
-        teleport(g, -955, 480)  # church fog
-        self.assertEqual(g.near[0], "fog")
-        g.try_interact()
-        self.assertIsNotNone(g.current_boss)
-        self.assertEqual(g.current_boss.boss_id, "jesus")
-        self.assertFalse(g.current_boss.dormant)
-        boss = g.current_boss
-        boss.take_damage(99999.0, 50.0, True, p.pos.x, g)
-        self.assertTrue(g.flags["jesus_dead"])
-        self.assertIsNone(g.current_boss)
-        self.assertEqual(p.souls, souls0 + boss.souls_reward)
-        # castle still sealed with only one seal
-        self.assertFalse(g.castle_open)
-        g.flags["bach_dead"] = True
-        self.assertTrue(g.castle_open)
+    def test_jesus_fog_and_boss_kill(self):
+        g = self.g
+        g.flags["dio_help"] = True
+        g.px, g.py = 3.5, 10.5  # north of fog (3,11)
+        g.ang = math.pi / 2     # face south
+        run(g, 0.05, pressed={"interact"})
+        run(g, 1.6)             # fade out/in
+        self.assertTrue(g.in_arena)
+        self.assertEqual(g.area, "jesus")
+        boss = g.boss_ref
+        self.assertIsNotNone(boss)
+        boss.intro_t = 0
+        boss.hp = 5
+        g.px, g.py = boss.x, boss.y + 1.3
+        g.ang = -math.pi / 2
+        g.stam = g.stam_max()
+        run(g, 0.05, pressed={"attack"})
+        run(g, 0.8)
+        self.assertTrue(g.boss_dead.get("jesus"))
+        self.assertIn("GREAT ENEMY FELLED", g.banner[0] if g.banner else "")
+        # exit: step off P, back on P
+        p = g._find_tile("P")
+        g.px, g.py = p[0] + 0.5, p[1] - 0.5
+        run(g, 0.4)
+        g.px, g.py = p[0] + 0.5, p[1] + 0.5
+        run(g, 1.6)
+        self.assertFalse(g.in_arena)
+        self.assertEqual(g.area, "crypt")
 
-    def test_death_drop_and_recover(self):
-        g = self.game
-        p = g.player
-        p.souls = 300
-        p.hp = 5.0
-        g.damage_player(9999.0, p.pos.x + 20)
+    def test_stairs_transition(self):
+        g = self.g
+        g.px, g.py = 12.5, 9.5  # crypt '>' tile
+        run(g, 1.8)
+        self.assertEqual(g.area, "flood")
+        gx, gy = g.player_cell()
+        self.assertEqual(g.tile(gx, gy), "<")
+        # standing on '<' must NOT bounce straight back
+        run(g, 1.0)
+        self.assertEqual(g.area, "flood")
+
+    def test_castle_seal_gate(self):
+        g = self.g
+        g._load_area("castle")
+        self.assertFalse(g.seals_broken())
+        g.px, g.py = 7.5, 7.5  # north of fog (7,8)
+        g.ang = math.pi / 2
+        run(g, 0.05, pressed={"interact"})
+        run(g, 1.2)
+        self.assertFalse(g.in_arena)  # still sealed
+        g.boss_dead["jesus"] = g.boss_dead["bach"] = True
+        run(g, 0.05, pressed={"interact"})
+        run(g, 1.6)
+        self.assertTrue(g.in_arena)
+        self.assertEqual(g.area, "omid")
+
+    def test_death_and_bloodstain(self):
+        g = self.g
+        g.souls = 777
+        g.damage_player(9999)
         self.assertEqual(g.mode, "dead")
-        self.assertEqual(g.dropped["amount"], 300)
-        step_frames(g, 3.2)
-        self.assertEqual(g.mode, "playing")
-        self.assertEqual(p.hp, p.max_hp)
-        self.assertEqual(p.souls, 0)
-        # walk to the orb (last safe spot, near village start)
-        ox, oy = g.dropped["pos"]
-        teleport(g, ox, oy)
-        self.assertEqual(p.souls, 300)
-        self.assertEqual(g.dropped["amount"], 0)
+        self.assertIsNotNone(g.bloodstain)
+        self.assertEqual(g.bloodstain["souls"], 777)
+        self.assertEqual(g.souls, 0)
+        run(g, 3.2, pressed={"confirm"})
+        run(g, 0.5)
+        self.assertEqual(g.mode, "play")
+        bs = g.bloodstain
+        g.px, g.py = bs["x"], bs["y"]
+        run(g, 0.3)
+        self.assertEqual(g.souls, 777)
+        self.assertIsNone(g.bloodstain)
 
     def test_save_load_roundtrip(self):
-        g = self.game
-        p = g.player
-        p.souls = 777
-        p.vit = 15
-        p.recompute()
+        g = self.g
+        g.souls = 4321
+        g.vit = 2
         g.flags["ward_open"] = True
-        g.flags["dio_help"] = True
-        g.bonfire_zone = "cathedral_road"
-        g.dropped = {"amount": 123, "pos": (500, 420)}
-        g.save_game()
-        # mutate
-        p.souls = 0
-        p.vit = 10
-        g.flags["ward_open"] = False
-        g.dropped = {"amount": 0, "pos": (0, 420)}
-        self.assertTrue(g._load_into_player())
-        self.assertEqual(p.souls, 777)
-        self.assertEqual(p.vit, 15)
-        self.assertTrue(g.flags["ward_open"])
-        self.assertTrue(g.flags["dio_help"])
-        self.assertEqual(g.bonfire_zone, "cathedral_road")
-        self.assertEqual(g.dropped["amount"], 123)
+        g.save()
+        g2 = M.Game(sfx=None)
+        self.assertTrue(g2.load())
+        self.assertEqual(g2.souls, 4321)
+        self.assertEqual(g2.vit, 2)
+        self.assertTrue(g2.flags.get("ward_open"))
+        self.assertEqual(g2.hp_max(), 110 + 48)
 
-    def test_render_does_not_crash(self):
-        g = self.game
-        buf = pygame.Surface((960, 540))
-        for mode_setup in ("title", "playing", "pause"):
-            if mode_setup == "title":
-                g.mode = "title"
-            elif mode_setup == "playing":
-                g.mode = "playing"
-            else:
-                g.mode = "pause"
-            g.render(buf, (100, 100))
-        g.mode = "dialogue"
-        teleport(g, -190, 420)
-        g.mode = "playing"
-        g.try_interact()
-        g.render(buf, (100, 100))
-        g.mode = "bonfire"
-        g.render(buf, (100, 100))
+    def test_chest_shard(self):
+        g = self.g
+        g._load_area("buddha")
+        look = (g.area, 4, 1)
+        g.estus_max = 3
+        g.px, g.py = 4.5, 2.5
+        g.ang = -math.pi / 2
+        run(g, 0.05, pressed={"interact"})
+        self.assertIn(look, g.chests_opened)
+        self.assertEqual(g.estus_max, 4)
+
+    def test_projectile_hits_player(self):
+        g = self.g
+        g._load_area("crypt")
+        cult = next((e for e in g.enemies if e.kind == "cultist"), None)
+        if cult is None:
+            g._spawn_proj(g.px + 2, g.py, g.px, g.py, 10, "orb")
+        else:
+            g._spawn_proj(cult.x, cult.y, g.px, g.py, 10, "orb")
+        hp = g.hp
+        run(g, 1.2)
+        self.assertLess(g.hp, hp)
+
+    def test_render_states(self):
+        g = self.g
+        surf = pygame.Surface((960, 540))
+        g.render(surf)  # explore
+        # dialogue
+        g.px, g.py = 11.5, 2.5
+        g.ang = 0.0
+        run(g, 0.05, pressed={"interact"})
+        g.render(surf)
+        for _ in range(4):
+            run(g, 0.05, pressed={"confirm"})
+        # bonfire menu
+        g.px, g.py = 8.5, 3.5
+        g.ang = -math.pi / 2
+        run(g, 0.05, pressed={"interact"})
+        g.render(surf)
+        run(g, 0.05, pressed={"cancel"})
+        # arena
+        g._load_area("jesus")
+        g._place_at_start()
+        g.render(surf)
+        # title
+        g.mode = "title"
+        g.render(surf)
+        self.assertTrue(True)  # just no exceptions
 
 
 if __name__ == "__main__":
