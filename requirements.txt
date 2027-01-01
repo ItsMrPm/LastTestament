@@ -1,0 +1,3 @@
+# Production bot dependencies. The core game engine itself needs none of these.
+aiogram~=3.13.1
+psycopg[binary]>=3.2
