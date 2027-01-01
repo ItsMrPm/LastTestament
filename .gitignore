@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Game runtime / packaging
+save.json
+build/
+dist/
+*.spec
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
