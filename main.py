@@ -1,12 +1,13 @@
-"""THE LAST TESTAMENT — a first-person pixel-art Souls-like corridor crawler.
+"""THE LAST TESTAMENT — 2D side-view Souls-like (modern vector art).
 
-You are the Ashen One. Omid Dana stole the Last Testament and caged Prince
-Reza in his castle. Break the Seal of the Dawn (Jesus, west) and the Seal of
-the Fugue (Bach, north-east), part the throne fog, and take back the book.
+The Ashen One vs Omid Dana, thief of the Last Testament, captor of Prince
+Reza. Break the Seal of the Dawn (Jesus) and the Seal of the Fugue (Bach),
+face Omid on his throne, and free the Prince.
 
-Rendered in one-point perspective (960x540) with a foreground sword arm,
-like the fake-game screenshot that inspired it — but real-time Souls combat:
-stamina, dodge i-frames, guard breaks, poise, estus, bonfires, dropped souls.
+Real-time combat: stamina, dodge-roll i-frames, guard & guard-break, poise
+and stagger, Estus flasks, bonfires with leveling and saving, souls dropped
+on death, multi-phase fog-gate bosses. All art is smooth vector shapes with
+articulated animation (art2d.py) — no pixel art.
 """
 import json
 import math
@@ -15,187 +16,174 @@ import random
 
 import pygame
 
-import art
-import floors
-import scene
+import art2d as A
+import levels
 from audio import Sfx
 
-VW, VH = 960, 540
+VW, VH = 1280, 720
+GROUND = A.GROUND_Y
 SAVE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "save.json")
 
-CARDINALS = [(1, 0), (0, 1), (-1, 0), (0, -1)]  # E S W N
-ENEMY_LETTERS = {"e": "skeleton", "h": "hollow", "d": "drowned",
-                 "k": "knight", "c": "cultist", "r": "royal"}
-NPC_LETTERS = {"m": "marigold", "o": "moses", "i": "dio", "a": "ali",
-               "n": "navabi", "z": "reza"}
-NPC_NAMES = {"marigold": "MARIGOLD", "moses": "MOSES", "dio": "DIO",
-             "ali": "ALI DAEI", "navabi": "NAVABI", "reza": "PRINCE REZA"}
-
 ENEMY_DEFS = {
-    "skeleton": dict(hp=48, dmg=12, spd=1.45, rng=1.5, windup=0.55, strike=0.30, recover=0.70, poise=36, souls=40, weapon="sword"),
-    "hollow": dict(hp=30, dmg=8, spd=2.05, rng=1.4, windup=0.34, strike=0.22, recover=0.50, poise=18, souls=25, weapon="rusty"),
-    "drowned": dict(hp=76, dmg=17, spd=1.15, rng=1.55, windup=0.80, strike=0.38, recover=0.90, poise=56, souls=70, weapon="axe"),
-    "knight": dict(hp=104, dmg=19, spd=1.35, rng=1.7, windup=0.65, strike=0.34, recover=0.80, poise=92, souls=115, weapon="greatsword", shield=True),
-    "cultist": dict(hp=42, dmg=15, spd=1.30, rng=3.4, windup=0.70, strike=0.28, recover=0.90, poise=20, souls=55, weapon="orb_staff", cast=True),
-    "royal": dict(hp=86, dmg=16, spd=1.50, rng=2.15, windup=0.50, strike=0.28, recover=0.80, poise=62, souls=125, weapon="sword"),
-    "namjoo": dict(hp=175, dmg=11, spd=2.30, rng=1.5, windup=0.30, strike=0.20, recover=0.45, poise=42, souls=0, weapon="rusty", boss=True),
+    "skeleton": dict(hp=48, dmg=12, spd=135, rng=88, windup=0.55, strike=0.30, recover=0.70, poise=36, souls=40, aggro=560),
+    "hollow": dict(hp=30, dmg=8, spd=188, rng=72, windup=0.34, strike=0.22, recover=0.50, poise=18, souls=25, aggro=520),
+    "drowned": dict(hp=78, dmg=17, spd=102, rng=94, windup=0.80, strike=0.38, recover=0.90, poise=56, souls=70, aggro=560),
+    "knight": dict(hp=104, dmg=19, spd=114, rng=106, windup=0.65, strike=0.34, recover=0.80, poise=92, souls=115, aggro=560, shield=True),
+    "cultist": dict(hp=42, dmg=14, spd=110, rng=330, windup=0.70, strike=0.28, recover=0.90, poise=20, souls=55, aggro=640, cast=True),
+    "royal": dict(hp=86, dmg=16, spd=128, rng=160, windup=0.50, strike=0.28, recover=0.80, poise=62, souls=125, aggro=600),
+    "namjoo": dict(hp=175, dmg=11, spd=208, rng=80, windup=0.30, strike=0.20, recover=0.45, poise=42, souls=0, aggro=9999),
 }
 BOSS_DEFS = {
-    "jesus": dict(hp=440, dmg=16, spd=1.50, rng=1.95, windup=0.70, strike=0.34, recover=0.85, poise=135, souls=650, weapon="cross_staff"),
-    "buddha": dict(hp=400, dmg=19, spd=0.95, rng=2.05, windup=0.95, strike=0.40, recover=1.00, poise=175, souls=600, weapon=None),
-    "bach": dict(hp=560, dmg=15, spd=1.35, rng=1.95, windup=0.60, strike=0.32, recover=0.80, poise=125, souls=850, weapon="cross_staff"),
-    "omid": dict(hp=790, dmg=20, spd=1.60, rng=1.95, windup=0.55, strike=0.34, recover=0.75, poise=155, souls=1600, weapon="greatsword"),
+    "jesus": dict(hp=440, dmg=16, spd=140, rng=106, windup=0.70, strike=0.34, recover=0.85, poise=135, souls=650, aggro=9999),
+    "buddha": dict(hp=400, dmg=19, spd=80, rng=98, windup=0.95, strike=0.40, recover=1.05, poise=175, souls=600, aggro=9999),
+    "bach": dict(hp=560, dmg=15, spd=126, rng=102, windup=0.60, strike=0.32, recover=0.80, poise=125, souls=850, aggro=9999),
+    "omid": dict(hp=790, dmg=20, spd=152, rng=112, windup=0.55, strike=0.34, recover=0.75, poise=155, souls=1600, aggro=9999),
 }
-# chest rewards keyed (area_id, x, y) -> (kind, amount) kind: souls|shard
-CHEST_REWARDS = {
-    ("crypt", 14, 6): ("souls", 200),
-    ("flood", 12, 3): ("souls", 350),
-    ("cathedral", 13, 3): ("souls", 400),
-    ("castle", 12, 8): ("souls", 500),
-    ("jesus", 5, 3): ("souls", 300),
-    ("buddha", 4, 1): ("shard", 1),
-    ("bach", 1, 3): ("souls", 300),
-    ("omid", 9, 3): ("souls", 600),
-}
-
-
-def ang_of(dx, dy):
-    return math.atan2(dy, dx)
-
-
-def adiff(a, b):
-    """smallest signed angle a-b in radians"""
-    d = (a - b) % (2 * math.pi)
-    if d > math.pi:
-        d -= 2 * math.pi
-    return d
+SCALES = {"player": 1.22, "skeleton": 1.18, "hollow": 1.12, "drowned": 1.2, "knight": 1.24,
+          "cultist": 1.18, "royal": 1.22, "namjoo": 1.15, "jesus": 1.55, "bach": 1.5,
+          "buddha": 1.5, "omid": 1.6}
 
 
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+def sign(v):
+    return 1 if v >= 0 else -1
+
+
 class Enemy:
-    def __init__(self, kind, x, y, boss=False):
+    def __init__(self, kind, x, boss=False):
         d = (BOSS_DEFS if boss else ENEMY_DEFS)[kind]
         self.kind = kind
         self.boss_kind = kind if boss else None
-        self.x, self.y = x, y
+        self.x = float(x)
+        self.y = GROUND
         self.hp = self.maxhp = d["hp"]
         self.dmg = d["dmg"]
         self.spd = d["spd"]
         self.rng = d["rng"]
-        self.windup_t = d["windup"]
-        self.strike_t = d["strike"]
-        self.recover_t = d["recover"]
+        self.windup = d["windup"]
+        self.strike_dur = d["strike"]
+        self.recover_dur = d["recover"]
         self.poise = self.poise_max = d["poise"]
         self.souls = d["souls"]
-        self.weapon = d.get("weapon")
+        self.aggro_r = d.get("aggro", 560)
         self.cast = d.get("cast", False)
         self.shield = d.get("shield", False)
         self.state = "idle"
         self.t = 0.0
-        self.ang = math.pi / 2
+        self.facing = -1
         self.aggro = False
         self.dead = False
         self.death_t = 0.0
         self.flash_t = 0.0
-        self.run_t = 0.0
+        self.hurt_t = 0.0
+        self.anim_t = random.random() * 4
         self.strike_hit = False
-        self.poise_regen_t = 0.0
-        self.cast_cd = random.uniform(1.2, 2.4)
-        self.touch_cd = 0.0
-        # boss extras
-        self.special_cd = 3.0
+        self.poise_regen = 0.0
+        self.cast_cd = random.uniform(1.4, 2.6)
+        self.special_cd = 3.5
         self.healed = False
         self.summoned = False
         self.phase2 = False
         self.enraged = False
-        self.intro_t = 0.0
+        self.meditate_t = 0.0
+        self.combo_left = 0
 
 
 class Projectile:
-    def __init__(self, x, y, vx, vy, dmg, kind, friendly=False, target=None):
+    def __init__(self, x, y, vx, vy, dmg, kind, friendly=False, target=None, grav=0):
         self.x, self.y = x, y
         self.vx, self.vy = vx, vy
         self.dmg = dmg
         self.kind = kind
         self.friendly = friendly
         self.target = target
-        self.life = 4.0
+        self.grav = grav
+        self.life = 5.0
         self.dead = False
 
 
 class Game:
-    def __init__(self, lib=None, sfx=None):
-        self.lib = lib or art.sprites()
+    def __init__(self, sfx=None):
         self.sfx = sfx
+        self.rng = random.Random(2027)
         self.time = 0.0
-        self.rng = random.Random(1234)
-        self.mode = "title"          # title | play | dead | win | pause
-        self.sub = "explore"         # explore | dialogue | bonfire
-        self.banner = None           # (text, color, t, dur)
+        self.mode = "title"       # title | play | dead | win | pause
+        self.sub = "explore"      # explore | dialogue | bonfire
+        self._fonts = {}
+        self._vignette = None
+        self.has_save = os.path.exists(SAVE_PATH)
+        self.banner = None
         self.location_banner = None
-        self.toasts = []             # (text, t)
+        self.toasts = []
         self.fade = 0.0
         self.fade_dir = 0
-        self.pending = None          # callable after fade-out
-        self.has_save = os.path.exists(SAVE_PATH)
+        self.pending = None
         self.shake_t = 0.0
         self.shake_mag = 0.0
-        self.particles = []          # screen-space sparks
-        self.floaters = []           # screen-space texts
-        self.smite_marks = []        # jesus telegraphs {x,y,t}
+        self.hitstop = 0.0
+        self.time_scale = 1.0
+        self.slowmo_t = 0.0
+        self.particles = []
+        self.floaters = []
         self.projectiles = []
+        self.smite_marks = []
         self.enemies = []
-        self.npcs = []               # (kind, x, y)
+        self.npcs = []
         self.deaths = 0
         self.playtime = 0.0
-        self.bloodstain = None       # dict(souls, floor, x, y)
+        self.bloodstain = None
         self.flags = {}
         self.boss_dead = {}
         self.chests_opened = set()
-        self.bonfire = ("crypt", 8, 2)
+        self.bonfire_level = "crypt"
+        self.bonfire_x = 720
         self.vit = self.str_ = self.end = 0
         self.souls = 0
         self.estus_max = 3
         self.estus = 3
-        self.area = "crypt"          # floor id or arena id
+        self.level_id = "crypt"
         self.in_arena = False
-        self.arena_from = None       # (floor_id, tx, ty)
-        self.grid = []
-        self.px = self.py = 1.5
-        self.ang = 0.0
+        self.arena_from = None     # (level_id, fog_x)
+        self.cam_x = 0.0
+        self.held = set()
+        self._pressed = set()
+        # player
+        self.px = self.py = 0.0
+        self.pvx = self.pvy = 0.0
+        self.facing = 1
+        self.on_ground = True
+        self.coyote = 0.0
+        self.jump_buf = 0.0
         self.hp = 100
         self.stam = 100
         self.stam_delay = 0.0
         self.atk = None
         self.atk_buffer = None
         self.roll_t = 0.0
-        self.roll_dx, self.roll_dy = 1.0, 0.0
+        self.roll_dir = 1
         self.drink_t = 0.0
         self.drink_done = False
         self.stagger_t = 0.0
         self.hurt_t = 0.0
-        self.lock_target = None
-        self.lock_snd_t = 0.0
-        self.dialog = None           # dict(lines, idx, npc, on_end, choice)
-        self.held = set()
-        self.held_block = False
-        self._pressed = set()
-        self._arrive_tile = None     # stairs/arena tile we must step off first
-        self._arena_warmed = False
+        self.iframes_t = 0.0
+        self.run_phase = 0.0
+        self.last_dir_tap = {}
+        self.dialog = None
         self.boss_ref = None
-        self.boss_intro_t = 0.0
-        self._fonts = {}
+        self.dio_cd = 4.0
         self._reset_stats()
-        self._load_area("crypt")
-        self._place_at_start()
+        self.load_level("crypt", "from_left")
 
-    # ---------- helpers ----------
+    # ---------- basics ----------
     def snd(self, name, vol=0.7):
         if self.sfx:
-            self.sfx.play(name, vol)
+            try:
+                self.sfx.play(name, vol)
+            except Exception:
+                pass
 
     def font(self, size, bold=False):
         k = (size, bold)
@@ -220,122 +208,136 @@ class Game:
 
     def level_cost(self, stat):
         lvl = {"vit": self.vit, "str": self.str_, "end": self.end}[stat]
-        total = self.vit + self.str_ + self.end
-        return 90 + 70 * lvl + 30 * total
+        return 90 + 70 * lvl + 30 * (self.vit + self.str_ + self.end)
 
     def _reset_stats(self):
         self.hp = self.hp_max()
         self.stam = self.stam_max()
 
-    # ---------- area / grid ----------
-    def tile(self, gx, gy, grid=None):
-        g = grid if grid is not None else self.grid
-        if gy < 0 or gy >= len(g) or gx < 0 or gx >= len(g[0]):
-            return "#"
-        return g[gy][gx]
+    def _clear_anim(self):
+        self.atk = None
+        self.atk_buffer = None
+        self.roll_t = 0.0
+        self.drink_t = 0.0
+        self.stagger_t = 0.0
+        self.pvx = 0.0
 
-    def is_solid(self, gx, gy):
-        ch = self.tile(gx, gy)
-        if ch == "#":
-            return True
-        if ch == "W" and not self.flags.get("ward_open"):
-            return True
-        if ch in ("F", "G"):
-            return True
-        if ch == ">" and self.in_arena and self.area == "omid" and not self.boss_dead.get("omid"):
-            return True
-        return False
+    def toast(self, text):
+        self.toasts.append((text, 5.0))
+        if len(self.toasts) > 3:
+            self.toasts.pop(0)
 
-    def _load_area(self, area_id):
-        self.in_arena = area_id in floors.ARENAS
-        spec = (floors.ARENAS if self.in_arena else floors.FLOORS)[area_id]
-        self.area_spec = spec
-        self.area = area_id
-        raw = spec["grid"]
-        self.grid = [list(r) for r in raw]
+    def screen_x(self, wx):
+        return wx - self.cam_x
+
+    def ground_at(self, x, py):
+        """Highest platform top at x that is <= py (one-way), else GROUND."""
+        best = GROUND
+        for (x0, x1, top) in self.spec.get("platforms", []):
+            if x0 <= x <= x1 and top <= py + 1 and top > best - 500:
+                if top < best:
+                    best = top
+        return best
+
+    # ---------- level management ----------
+    @property
+    def spec(self):
+        if self.in_arena:
+            return levels.ARENAS[self.level_id]
+        return levels.LEVELS[self.level_id]
+
+    def load_level(self, level_id, arrive="from_left"):
+        self.in_arena = level_id in levels.ARENAS
+        self.level_id = level_id
+        spec = self.spec
         self.enemies = []
         self.projectiles = []
         self.smite_marks = []
-        self.banner = None
-        self.location_banner = None
-        self.toasts = []
         self.boss_ref = None
-        self.lock_target = None
         self.npcs = []
-        H, W = len(raw), len(raw[0])
-        boss_spawn = None
-        for gy in range(H):
-            for gx in range(W):
-                ch = raw[gy][gx]
-                cx, cy = gx + 0.5, gy + 0.5
-                if ch in ENEMY_LETTERS:
-                    self.enemies.append(Enemy(ENEMY_LETTERS[ch], cx, cy))
-                elif ch in NPC_LETTERS:
-                    self.npcs.append((NPC_LETTERS[ch], cx, cy))
-                elif ch == "J":
-                    boss_spawn = (cx, cy)
-                elif ch == "C" and (area_id, gx, gy) in self.chests_opened:
-                    self.grid[gy][gx] = ","
-        if self.in_arena and boss_spawn and not self.boss_dead.get(area_id):
-            b = Enemy(area_id, boss_spawn[0], boss_spawn[1], boss=True)
-            b.intro_t = 1.4
-            self.enemies.append(b)
-            self.boss_ref = b
+        self.banner = None
+        self.toasts = []
+        self.dio_cd = 4.0
+        if self.in_arena:
+            if not self.boss_dead.get(level_id):
+                b = Enemy(level_id, spec["boss_x"], boss=True)
+                b.state = "intro"
+                b.t = 0.0
+                self.enemies.append(b)
+                self.boss_ref = b
+            self.px = spec["entry_x"]
+            self.facing = 1
+        else:
+            for kind, x in spec.get("enemies", []):
+                self.enemies.append(Enemy(kind, x))
+            self.npcs = [(kind, float(x)) for (kind, x) in spec.get("npcs", [])]
+            if arrive == "from_fog":
+                ax, af = levels.ARRIVE[level_id]["from_fog"]
+            elif arrive == "bonfire":
+                ax, af = self.bonfire_x + 50, (1 if self.bonfire_x < spec["length"] / 2 else -1)
+                if level_id != self.bonfire_level:
+                    ax, af = levels.ARRIVE[level_id]["from_left"]
+            else:
+                ax, af = levels.ARRIVE[level_id].get(arrive, levels.ARRIVE[level_id]["from_left"])
+            self.px = float(ax)
+            self.facing = af
+        self.py = GROUND
+        self.pvx = self.pvy = 0.0
+        self._clear_anim()
+        self.cam_x = clamp(self.px - VW // 2, 0, max(0, spec["length"] - VW))
+        if spec["length"] <= VW:
+            self.cam_x = (spec["length"] - VW) / 2
+        if not self.in_arena:
+            self.location_banner = (spec["name"], 3.0)
+        else:
+            self.location_banner = None
 
-    def _find_tile(self, ch):
-        for gy, row in enumerate(self.grid):
-            for gx, c in enumerate(row):
-                if c == ch:
-                    return gx, gy
-        return None
+    def fade_to(self, fn):
+        if self.fade_dir == 0 and self.pending is None:
+            self.pending = fn
+            self.fade_dir = 1
 
-    def _place_at_start(self):
-        p = self._find_tile("P")
-        if p:
-            self.px, self.py = p[0] + 0.5, p[1] + 0.5
-            self.ang = 0.0
+    def travel(self, level_id, arrive="from_left"):
+        def go():
+            self.load_level(level_id, arrive)
+        self.fade_to(go)
 
-    def _arrive_at(self, ch):
-        """Place player at first tile `ch` (or beside it if solid like fog)."""
-        t = self._find_tile(ch)
-        if not t:
+    def enter_arena(self, arena_id, from_level, fog_x):
+        self.arena_from = (from_level, fog_x)
+
+        def go():
+            was_dead = self.boss_dead.get(arena_id)
+            self.load_level(arena_id)
+            if not was_dead:
+                self.banner = (levels.ARENAS[arena_id]["name"], (232, 196, 96), 2.6, 2.6)
+                self.snd("roar", 0.8)
+                self.shake_t = 0.3
+                self.shake_mag = 6
+        self.fade_to(go)
+
+    def exit_arena(self):
+        if not self.arena_from:
             return
-        gx, gy = t
-        order = [(0, -1), (1, 0), (0, 1), (-1, 0)]  # prefer north neighbour
-        if not self.is_solid(gx, gy):
-            self.px, self.py = gx + 0.5, gy + 0.5
-            self._arrive_tile = (gx, gy)
-            for dx, dy in order:
-                if not self.is_solid(gx + dx, gy + dy):
-                    self.ang = ang_of(dx, dy)
-                    return
-            self.ang = 0.0
-            return
-        # solid target (e.g. fog tile): stand on a walkable neighbour, face it
-        for dx, dy in order:
-            if not self.is_solid(gx + dx, gy + dy):
-                self.px, self.py = gx + dx + 0.5, gy + dy + 0.5
-                self._arrive_tile = None
-                self.ang = ang_of(-dx, -dy)
-                return
+        fid, fog_x = self.arena_from
 
-    def area_name(self):
-        return self.area_spec["name"]
+        def go():
+            self.load_level(fid, "from_fog")
+            self.px = fog_x + 130
+            self.facing = 1
+        self.fade_to(go)
 
-    def seed(self):
-        if not self.in_arena:  # boss name banner replaces it in arenas
-            self.location_banner = (self.area_name(), 3.0)
+    def seals_broken(self):
+        return bool(self.boss_dead.get("jesus") and self.boss_dead.get("bach"))
 
     # ---------- persistence ----------
     def save(self):
-        data = dict(
-            vit=self.vit, str=self.str_, end=self.end, souls=self.souls,
-            estus_max=self.estus_max, estus=self.estus,
-            flags=self.flags, boss_dead=self.boss_dead,
-            chests=[list(c) for c in self.chests_opened],
-            bonfire=list(self.bonfire), bloodstain=self.bloodstain,
-            deaths=self.deaths, playtime=self.playtime,
-        )
+        data = dict(vit=self.vit, str=self.str_, end=self.end, souls=self.souls,
+                    estus_max=self.estus_max, estus=self.estus, flags=self.flags,
+                    boss_dead=self.boss_dead,
+                    chests=[list(c) for c in self.chests_opened],
+                    bonfire=[self.bonfire_level, self.bonfire_x],
+                    bloodstain=self.bloodstain, deaths=self.deaths,
+                    playtime=self.playtime)
         try:
             with open(SAVE_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f)
@@ -356,7 +358,8 @@ class Game:
         self.flags = d.get("flags", {})
         self.boss_dead = d.get("boss_dead", {})
         self.chests_opened = {tuple(c) for c in d.get("chests", [])}
-        self.bonfire = tuple(d.get("bonfire", ["crypt", 8, 2]))
+        bf = d.get("bonfire", ["crypt", 720])
+        self.bonfire_level, self.bonfire_x = bf[0], bf[1]
         self.bloodstain = d.get("bloodstain")
         self.deaths = d.get("deaths", 0)
         self.playtime = d.get("playtime", 0)
@@ -371,247 +374,143 @@ class Game:
         self.flags = {}
         self.boss_dead = {}
         self.chests_opened = set()
-        self.bonfire = ("crypt", 8, 2)
+        self.bonfire_level = "crypt"
+        self.bonfire_x = 720
         self.bloodstain = None
         self.deaths = 0
         self.playtime = 0.0
-        self._reset_stats()
         self.arena_from = None
-        self._clear_anim()
-        self._load_area("crypt")
-        self._place_at_start()
+        self._reset_stats()
         self.dialog = None
         self.sub = "explore"
         self.mode = "play"
-        self.seed()
+        self.load_level("crypt", "from_left")
 
     def continue_game(self):
         if not self.load():
             self.new_game()
             return
         self.arena_from = None
-        fid, bx, by = self.bonfire
-        self._load_area(fid)
-        self.px, self.py = bx + 0.5, by + 0.5
-        # face a walkable neighbour
-        for dx, dy in CARDINALS:
-            if not self.is_solid(bx + dx, by + dy):
-                self.ang = ang_of(dx, dy)
-                break
-        self.hp = self.hp_max()
-        self.estus = self.estus_max
         self.dialog = None
         self.sub = "explore"
         self.mode = "play"
-        self.seed()
+        self.hp = self.hp_max()
+        self.estus = self.estus_max
+        self.load_level(self.bonfire_level, "bonfire")
 
-    # ---------- transitions ----------
-    def fade_to(self, fn):
-        if self.fade_dir == 0 and self.pending is None:
-            self.pending = fn
-            self.fade_dir = 1
-
-    def goto_floor(self, fid, arrive_ch="<"):
-        def go():
-            self._load_area(fid)
-            self._arrive_at(arrive_ch)
-            self._arena_warmed = False
-            self.seed()
-        self.fade_to(go)
-
-    def enter_arena(self, arena_id, from_floor, ftx, fty):
-        self.arena_from = (from_floor, ftx, fty)
-        def go():
-            was_dead = self.boss_dead.get(arena_id)
-            self._load_area(arena_id)
-            self._place_at_start()
-            self._arrive_tile = self.player_cell()
-            self._arena_warmed = False
-            self.ang = -math.pi / 2  # face north
-            if not was_dead:
-                self.boss_intro_t = 1.6
-                self.banner = (floors.ARENAS[arena_id]["name"], (232, 196, 96), 2.4, 2.4)
-                self.snd("roar", 0.8)
-            self.seed()
-        self.fade_to(go)
-
-    def exit_arena(self):
-        if not self.arena_from:
-            return
-        fid, tx, ty = self.arena_from
-        def go():
-            self._load_area(fid)
-            self._arrive_tile = None
-            self.px, self.py = tx + 0.5, ty - 0.5  # just north of the fog tile
-            self.ang = -math.pi / 2
-            self.seed()
-        self.fade_to(go)
-
+    # ---------- death / bonfire ----------
     def die(self):
         self.deaths += 1
         self.snd("death", 0.9)
-        self.banner = ("YOU DIED", (168, 28, 28), 2.6, 2.6)
-        # drop souls
+        self.shake_t = 0.4
+        self.shake_mag = 10
         if self.souls > 0:
             if self.in_arena and self.arena_from:
-                fid, tx, ty = self.arena_from
-                self.bloodstain = dict(souls=self.souls, floor=fid, x=tx + 0.5, y=ty - 0.5)
+                fid, fog_x = self.arena_from
+                self.bloodstain = dict(souls=self.souls, level=fid, x=fog_x + 120)
             else:
-                self.bloodstain = dict(souls=self.souls, floor=self.area, x=self.px, y=self.py)
+                self.bloodstain = dict(souls=self.souls, level=self.level_id, x=self.px)
             self.souls = 0
         self.mode = "dead"
         self.dead_t = 0.0
-        self.atk = None
-        self.roll_t = 0.0
-        self.drink_t = 0.0
+        self._clear_anim()
+        self.save()
 
     def respawn(self):
-        fid, bx, by = self.bonfire
         self.arena_from = None
-        self._load_area(fid)
-        self.px, self.py = bx + 0.5, by + 0.5
-        for dx, dy in CARDINALS:
-            if not self.is_solid(bx + dx, by + dy):
-                self.ang = ang_of(dx, dy)
-                break
         self.hp = self.hp_max()
         self.stam = self.stam_max()
         self.estus = self.estus_max
-        self.atk = None
-        self.roll_t = 0.0
-        self.drink_t = 0.0
-        self.stagger_t = 0.0
         self.mode = "play"
         self.sub = "explore"
-        self.seed()
-        self.save()
+        self.load_level(self.bonfire_level, "bonfire")
 
-    def rest_at_bonfire(self, gx, gy):
+    def rest_at_bonfire(self, x):
         self._clear_anim()
-        self.bonfire = (self.area, gx, gy)
+        self.bonfire_level = self.level_id
+        self.bonfire_x = x
         self.hp = self.hp_max()
         self.stam = self.stam_max()
         self.estus = self.estus_max
         self.snd("bonfire", 0.8)
-        # respawn floor enemies (keep boss state)
-        fid = self.area
-        self._load_area(fid)
-        # _load_area resets position-related spawns only; player stays put
+        lvl = self.level_id
+        self.load_level(lvl, "bonfire")
+        self.location_banner = None
+        self.px = x + 30
+        self.py = GROUND
+        self.facing = 1
         self.save()
         self.toast("BONFIRE RESTED — soul recorded. The dark recedes... for now.")
         self.sub = "bonfire"
 
-    def toast(self, text):
-        self.toasts.append((text, 5.0))
-        if len(self.toasts) > 3:
-            self.toasts.pop(0)
-
-    # ---------- movement / collision ----------
-    def collide_move(self, e, dx, dy, radius=0.32):
-        """Axis-separated circle vs solid tiles. e has x,y."""
-        nx = e.x + dx
-        if not self._blocked(nx, e.y, radius):
-            e.x = nx
-        ny = e.y + dy
-        if not self._blocked(e.x, ny, radius):
-            e.y = ny
-
-    def _blocked(self, x, y, r):
-        gx0 = int(math.floor(x - r))
-        gx1 = int(math.floor(x + r))
-        gy0 = int(math.floor(y - r))
-        gy1 = int(math.floor(y + r))
-        for gy in range(gy0, gy1 + 1):
-            for gx in range(gx0, gx1 + 1):
-                if self.is_solid(gx, gy):
-                    # circle vs tile AABB
-                    cx = clamp(x, gx, gx + 1)
-                    cy = clamp(y, gy, gy + 1)
-                    if (x - cx) ** 2 + (y - cy) ** 2 < r * r:
-                        return True
-        return False
-
-    def player_cell(self):
-        return int(math.floor(self.px)), int(math.floor(self.py))
-
-    def front_cell(self):
-        ca = round(self.ang / (math.pi / 2)) % 4
-        dx, dy = CARDINALS[ca]
-        gx, gy = self.player_cell()
-        return gx + dx, gy + dy, ca
-
     # ---------- interaction ----------
-    def interact_target(self):
-        """Return (kind, gx, gy, npc_kind) for what's in front / nearby."""
-        gx, gy, _ = self.front_cell()
-        ch = self.tile(gx, gy)
-        cand = []
-        if ch in NPC_LETTERS:
-            cand = [("npc", gx, gy, NPC_LETTERS[ch])]
-        elif ch == "B":
-            cand = [("bonfire", gx, gy, None)]
-        elif ch == "C":
-            cand = [("chest", gx, gy, None)]
-        elif ch in ("F", "G"):
-            cand = [("fog", gx, gy, ch)]
-        elif ch == "W" and not self.flags.get("ward_open"):
-            cand = [("ward", gx, gy, None)]
-        if cand:
-            return cand[0]
-        # forgiving: nearest interactable within 1.45 tiles
-        best = None
-        for (nk, nx, ny) in self.npcs:
-            d = math.hypot(nx - self.px, ny - self.py)
-            if d < 1.6 and (best is None or d < best[0]):
-                best = (d, ("npc", int(nx), int(ny), nk))
-        for gy2 in range(int(self.py) - 1, int(self.py) + 2):
-            for gx2 in range(int(self.px) - 1, int(self.px) + 2):
-                c2 = self.tile(gx2, gy2)
-                d = math.hypot(gx2 + 0.5 - self.px, gy2 + 0.5 - self.py)
-                if d >= 1.6:
-                    continue
-                if c2 == "B" and (best is None or d < best[0]):
-                    best = (d, ("bonfire", gx2, gy2, None))
-                elif c2 == "C" and (best is None or d < best[0]):
-                    best = (d, ("chest", gx2, gy2, None))
-        return best[1] if best else None
+    def interactives(self):
+        """List of (dist, kind, data) sorted by distance; data varies by kind."""
+        out = []
+        spec = self.spec
+        if not self.in_arena:
+            if spec.get("bonfire_x"):
+                out.append((abs(self.px - spec["bonfire_x"]), "bonfire", spec["bonfire_x"]))
+            for (nk, nx) in self.npcs:
+                out.append((abs(self.px - nx), "npc", nk))
+            for (cx, kind, amt) in spec.get("chests", []):
+                out.append((abs(self.px - cx), "chest", (cx, kind, amt)))
+            for fg in spec.get("fogs", []):
+                out.append((abs(self.px - fg["x"]), "fog", fg))
+            for dr in spec.get("doors", []):
+                out.append((abs(self.px - dr["x"]), "door", dr))
+        else:
+            # arena exit fog (left) + chest + omid door (right)
+            out.append((abs(self.px - (spec["entry_x"] - 110)), "exit", None))
+            cx, kind, amt = spec["chest"]
+            out.append((abs(self.px - cx), "chest", (cx, kind, amt)))
+            if self.level_id == "omid":
+                out.append((abs(self.px - (spec["length"] - 170)), "omid_door", None))
+        return sorted(out, key=lambda t: t[0])
 
-    def seals_broken(self):
-        return self.boss_dead.get("jesus") and self.boss_dead.get("bach")
+    def interact_target(self):
+        cands = self.interactives()
+        if cands and cands[0][0] < 95:
+            return cands[0]
+        return None
 
     def do_interact(self):
         t = self.interact_target()
         if not t:
             return
-        kind, gx, gy, extra = t
+        _, kind, data = t
         if kind == "npc":
-            self.talk_to(extra)
+            self.talk_to(data)
         elif kind == "bonfire":
-            self.rest_at_bonfire(gx, gy)
+            self.rest_at_bonfire(data)
         elif kind == "chest":
-            self.open_chest(gx, gy)
+            self.open_chest(data)
         elif kind == "fog":
-            if self.area == "castle" and not self.seals_broken():
+            if data.get("sealed") and not self.seals_broken():
                 n = (not self.boss_dead.get("jesus")) + (not self.boss_dead.get("bach"))
                 self.toast(f"The throne fog is sealed by {n} Seal(s) yet. Break them west and north-east.")
                 return
-            arena = self.area_spec.get("fog_to")
-            if arena:
-                self.enter_arena(arena, self.area, gx, gy)
-        elif kind == "ward":
-            if not self.flags.get("moses_met"):
-                self.toast("A ward of parting waters bars the way. The prophet lingers north...")
+            self.enter_arena(data["arena"], self.level_id, data["x"])
+        elif kind == "door":
+            if data.get("ward") and not self.flags.get("ward_open"):
+                self.toast("A ward of parting waters bars the way. The prophet lingers west...")
+                return
+            self.travel(data["to"], data["arrive"])
+        elif kind == "exit":
+            self.exit_arena()
+        elif kind == "omid_door":
+            if self.boss_dead.get("omid"):
+                self.travel("cell", "from_left")
             else:
-                self.toast("The ward hums, unbroken. Speak to Moses again.")
+                self.toast("The throne blocks the way. Omid first, Ashen One.")
 
-    def open_chest(self, gx, gy):
-        key = (self.area, gx, gy)
+    def open_chest(self, data):
+        cx, kind, amt = data
+        key = (self.level_id, cx)
         if key in self.chests_opened:
             self.toast("Empty. Ashes and old dreams.")
             return
         self.chests_opened.add(key)
-        self.grid[gy][gx] = ","
-        kind, amt = CHEST_REWARDS.get(key, ("souls", 250))
         if kind == "shard":
             self.estus_max += 1
             self.estus = self.estus_max
@@ -621,16 +520,10 @@ class Game:
             self.souls += amt
             self.toast(f"Opened chest: +{amt} souls.")
             self.snd("bonfire", 0.5)
+        self.burst(cx, GROUND - 30, 10, (255, 200, 110))
         self.save()
 
     # ---------- dialogue ----------
-    def _clear_anim(self):
-        self.atk = None
-        self.atk_buffer = None
-        self.roll_t = 0.0
-        self.drink_t = 0.0
-        self.stagger_t = 0.0
-
     def start_dialog(self, lines, npc, on_end=None, choice=None):
         self._clear_anim()
         self.dialog = dict(lines=lines, idx=0, npc=npc, on_end=on_end, choice=choice)
@@ -638,10 +531,9 @@ class Game:
 
     def talk_to(self, npc):
         f = self.flags
+        D = levels.DIALOGS
         if npc == "marigold":
-            def end():
-                f["marigold_met"] = True
-            self.start_dialog(floors.DIALOGS["marigold"], npc, end)
+            self.start_dialog(D["marigold"], npc, lambda: f.__setitem__("marigold_met", True))
         elif npc == "moses":
             def end():
                 f["moses_met"] = True
@@ -650,29 +542,26 @@ class Game:
                     self.toast("The ward breaks like a sigh. The east stairs stand open.")
                     self.snd("bonfire", 0.6)
                     self.save()
-            lines = floors.DIALOGS["moses"] if not f.get("ward_open") else [
-                ("MOSES", "The waters are parted, Ashen One. Down you go — mind the deep ones."),
-            ]
+            lines = D["moses"] if not f.get("ward_open") else [
+                ("MOSES", "The waters are parted, Ashen One. Down you go — mind the deep ones.")]
             self.start_dialog(lines, npc, end)
         elif npc == "dio":
-            if f.get("dio_help"):
-                self.start_dialog(floors.DIALOGS["dio_talk"], npc)
-            elif f.get("dio_met"):
-                self.start_dialog(floors.DIALOGS["dio_talk"], npc)
+            if f.get("dio_help") or f.get("dio_met"):
+                self.start_dialog(D["dio_talk"], npc)
             else:
                 def end(choice):
                     f["dio_met"] = True
                     if choice == 1:
                         f["dio_help"] = True
-                        self.start_dialog(floors.DIALOGS["dio_accept"], npc)
+                        self.start_dialog(D["dio_accept"], npc)
                         self.save()
                         return
-                    self.start_dialog(floors.DIALOGS["dio_refuse"], npc)
-                self.start_dialog(floors.DIALOGS["dio_first"], npc, end,
+                    self.start_dialog(D["dio_refuse"], npc)
+                self.start_dialog(D["dio_first"], npc, end,
                                    choice=["[1] Accept Dio's stones", "[2] Wave him off"])
         elif npc == "ali":
             if f.get("ali_bought"):
-                self.start_dialog(floors.DIALOGS["ali_again"], npc)
+                self.start_dialog(D["ali_again"], npc)
             else:
                 def end(choice):
                     if choice == 1:
@@ -681,7 +570,7 @@ class Game:
                             self.estus_max += 1
                             self.estus = self.estus_max
                             f["ali_bought"] = True
-                            self.start_dialog(floors.DIALOGS["ali_buy"], npc)
+                            self.start_dialog(D["ali_buy"], npc)
                             self.snd("bonfire", 0.6)
                             self.save()
                         else:
@@ -689,16 +578,16 @@ class Game:
                                 [("ALI DAEI", f"Five hundred, friend — you carry {self.souls}. Return with heavier pockets.")], npc)
                     else:
                         self.start_dialog([("ALI DAEI", "Another time, then. The flood isn't going anywhere.")], npc)
-                self.start_dialog(floors.DIALOGS["ali_first"], npc, end,
+                self.start_dialog(D["ali_first"], npc, end,
                                    choice=["[1] Buy Estus Shard — 500 souls", "[2] Farewell"])
         elif npc == "navabi":
-            self.start_dialog(floors.DIALOGS["navabi"], npc, lambda: f.__setitem__("navabi_met", True))
+            self.start_dialog(D["navabi"], npc, lambda: f.__setitem__("navabi_met", True))
         elif npc == "reza":
             def end():
                 f["reza_met"] = True
                 self.mode = "win"
                 self.save()
-            self.start_dialog(floors.DIALOGS["reza"], npc, end)
+            self.start_dialog(D["reza"], npc, end)
 
     def advance_dialog(self, choice=None):
         d = self.dialog
@@ -707,7 +596,6 @@ class Game:
         if d["idx"] < len(d["lines"]) - 1:
             d["idx"] += 1
             return
-        # finishing
         self.dialog = None
         self.sub = "explore"
         cb = d.get("on_end")
@@ -717,107 +605,105 @@ class Game:
             else:
                 cb()
 
-    # ---------- combat: player ----------
+    # ---------- combat ----------
     def try_attack(self, heavy=False):
-        if self.atk or self.drink_t > 0 or self.stagger_t > 0 or self.roll_t > 0:
-            # buffer a combo
-            if self.atk:
-                self.atk_buffer = heavy
+        if self.mode != "play" or self.sub != "explore":
+            return
+        if self.drink_t > 0 or self.stagger_t > 0 or self.roll_t > 0:
+            return
+        if self.atk:
+            self.atk_buffer = heavy
             return
         cost = 30 if heavy else 18
         if self.stam < cost:
+            self.snd("swing", 0.25)
             return
         self.stam -= cost
         self.stam_delay = 0.55
-        dur = 0.72 if heavy else 0.40
-        self.atk = dict(kind="heavy" if heavy else "light", t=0.0, dur=dur, hit_done=False, combo=self.rng.random() < 0.5)
-        self.snd("swing", 0.6)
-        # soft lock-on: face nearest enemy in front arc
-        tgt = self._acquire_target(2.4, 1.25)
-        if tgt:
-            want = ang_of(tgt.x - self.px, tgt.y - self.py)
-            if abs(adiff(want, self.ang)) > 0.02:
-                self.ang = want
+        dur = 0.74 if heavy else 0.42
+        self.atk = dict(kind="heavy" if heavy else "light", t=0.0, dur=dur, hit_done=False)
+        self.snd("swing", 0.6 if not heavy else 0.8)
 
-    def _acquire_target(self, max_dist, max_ang):
-        best = None
-        for e in self.enemies:
-            if e.dead:
-                continue
-            dx, dy = e.x - self.px, e.y - self.py
-            d = math.hypot(dx, dy)
-            if d > max_dist:
-                continue
-            if abs(adiff(ang_of(dx, dy), self.ang)) > max_ang:
-                continue
-            if best is None or d < best[0]:
-                best = (d, e)
-        return best[1] if best else None
-
-    def _player_attack_hit(self):
-        heavy = self.atk["kind"] == "heavy"
-        reach = 2.05 if heavy else 1.85
+    def _attack_hit(self, heavy):
+        reach = 118 if heavy else 104
         dmg = self.dmg_heavy() if heavy else self.dmg_light()
-        poise_dmg = 42 if heavy else 24
+        poise_d = 46 if heavy else 25
         hit_any = False
         for e in self.enemies:
             if e.dead:
                 continue
-            dx, dy = e.x - self.px, e.y - self.py
-            d = math.hypot(dx, dy)
-            if d > reach:
+            dx = e.x - self.px
+            if abs(dx) > reach:
                 continue
-            if abs(adiff(ang_of(dx, dy), self.ang)) > 1.05:
+            if abs(dx) > 30 and sign(dx) != self.facing:
                 continue
-            self.damage_enemy(e, dmg, poise_dmg, from_front=True)
+            if abs(e.y - self.py) > 130:
+                continue
+            self.damage_enemy(e, dmg, poise_d, heavy)
             hit_any = True
         if hit_any:
-            self.snd("hit", 0.8)
+            self.hitstop = 0.045
+            self.snd("hit", 0.85)
 
-    def damage_enemy(self, e, dmg, poise_dmg, from_front=False):
+    def damage_enemy(self, e, dmg, poise_d, heavy=False):
         if e.dead:
             return
         e.aggro = True
-        mult = 1.0
-        if e.state == "stagger":
-            mult = 1.5
-        if e.shield and from_front and e.state not in ("stagger", "strike", "dead"):
-            # frontal guard: chip damage, heavy poise break
-            dmg = int(dmg * 0.35)
-            poise_dmg = int(poise_dmg * 2.2)
-            e.flash_t = 0.1
+        mult = 1.5 if e.state == "stagger" else 1.0
+        # knight frontal guard
+        if e.shield and e.state in ("idle", "chase") and sign(self.px - e.x) == e.facing:
+            dmg = max(1, int(dmg * 0.35))
+            poise_d = int(poise_d * 2.3)
+            self.burst(e.x + e.facing * 20, e.y - 80, 5, (220, 220, 235))
+            self.snd("hit", 0.4)
         e.hp -= int(dmg * mult)
-        e.flash_t = 0.09
-        e.poise -= poise_dmg
-        e.poise_regen_t = 4.0
-        self.spawn_sparks(e.x, e.y, 6, (240, 220, 160))
+        e.flash_t = 0.10
+        e.hurt_t = 0.18
+        e.poise -= poise_d
+        e.poise_regen = 4.0
+        self.burst(e.x, e.y - 85, 7, (244, 224, 170))
+        self.floater(e.x, e.y - 150, str(int(dmg * mult)), (255, 240, 200) if not heavy else (255, 200, 110), 24 if heavy else 20)
         if e.hp <= 0:
             self.kill_enemy(e)
             return
-        if e.poise <= 0 and e.state != "stagger":
+        if e.poise <= 0 and e.state not in ("stagger", "dead"):
             e.state = "stagger"
             e.t = 0.0
             e.poise = e.poise_max
-            self.toast_stagger(e)
-        # boss phase triggers
-        if e.boss_kind == "omid":
+            self.floater(e.x, e.y - 170, "STAGGERED!", (255, 210, 110), 24)
+            self.snd("smite", 0.4)
+            return
+        # interrupt windup on heavy hits sometimes
+        if heavy and e.state == "windup" and e.boss_kind is None and self.rng.random() < 0.6:
+            e.state = "recover"
+            e.t = 0.0
+        self._boss_phase_checks(e)
+
+    def _boss_phase_checks(self, e):
+        if e.boss_kind == "omid" and not e.dead:
             frac = e.hp / e.maxhp
             if frac <= 0.66 and not e.phase2:
                 e.phase2 = True
-                self.summon_namjoo(e)
+                n = Enemy("namjoo", clamp(e.x - 300, 120, self.spec["length"] - 120))
+                n.aggro = True
+                n.state = "chase"
+                self.enemies.append(n)
+                self.toast("NAMJOO THE JESTER bounds from the shadows, knives singing!")
+                self.snd("roar", 0.7)
+                self.burst(n.x, n.y - 70, 14, (196, 130, 220))
             if frac <= 0.33 and not e.enraged:
                 e.enraged = True
-                e.spd *= 1.35
+                e.spd = int(e.spd * 1.35)
                 e.dmg = int(e.dmg * 1.25)
                 self.toast("Omid's smile fades. The thief fights truly now.")
-                self.snd("roar", 0.7)
-                self.spawn_sparks(e.x, e.y, 18, (240, 70, 50))
+                self.snd("roar", 0.8)
+                self.burst(e.x, e.y - 90, 20, (255, 90, 60))
         if e.boss_kind == "bach" and e.hp <= e.maxhp * 0.6 and not e.summoned and not e.dead:
             e.summoned = True
-            for dx, dy in ((-2.2, 0.6), (2.2, 0.6)):
-                c = Enemy("cultist", clamp(e.x + dx, 1.5, len(self.grid[0]) - 1.5),
-                          clamp(e.y + dy, 1.5, len(self.grid) - 1.5))
+            for dx in (-240, 240):
+                c = Enemy("cultist", clamp(e.x + dx, 120, self.spec["length"] - 120))
                 c.aggro = True
+                c.state = "chase"
                 self.enemies.append(c)
             self.toast("Bach calls his choir — cultists take their places!")
             self.snd("roar", 0.6)
@@ -828,69 +714,59 @@ class Game:
             e.t = 0.0
             self.toast("JESUS mends Himself mid-battle. Rude. Holy, but rude.")
             self.snd("heal", 0.7)
-            self.spawn_sparks(e.x, e.y, 16, (255, 225, 130))
-
-    def toast_stagger(self, e):
-        if e.boss_kind:
-            self.toast(f"{e.kind.upper()} STAGGERED — strike now!")
-        elif e.shield:
-            self.toast("Knight's guard broken!")
-
-    def summon_namjoo(self, omid):
-        n = Enemy("namjoo", clamp(omid.x + 2.0, 1.5, 9.5), clamp(omid.y + 1.0, 1.5, 7.5))
-        n.aggro = True
-        self.enemies.append(n)
-        self.toast("NAMJOO THE JESTER bounds from the shadows, knives singing!")
-        self.snd("roar", 0.7)
+            self.burst(e.x, e.y - 100, 16, (255, 225, 130))
 
     def kill_enemy(self, e):
         e.dead = True
         e.state = "dead"
         e.death_t = 0.0
-        self.spawn_sparks(e.x, e.y, 14, (200, 200, 220))
+        self.burst(e.x, e.y - 80, 16, (210, 210, 230))
+        # soul wisps fly to the player
+        for _ in range(9):
+            self.particles.append(dict(x=e.x + self.rng.uniform(-16, 16),
+                                       y=e.y - 70 + self.rng.uniform(-24, 24),
+                                       vx=self.rng.uniform(-40, 40), vy=self.rng.uniform(-60, -10),
+                                       t=self.rng.uniform(0.7, 1.1), col=(232, 196, 96),
+                                       size=4, grav=0, homing=True))
         if e.boss_kind:
             kind = e.boss_kind
             self.boss_dead[kind] = True
             self.souls += e.souls
             self.banner = ("GREAT ENEMY FELLED", (232, 196, 96), 3.0, 3.0)
             self.snd("victory", 0.9)
-            self.float_souls(e)
+            self.slowmo_t = 0.9
+            self.floater(e.x, e.y - 200, f"+{e.souls}", (232, 196, 96), 34)
             if kind == "jesus":
-                self.toast("SEAL OF THE DAWN — BROKEN. The western fog sighs open... and shuts.")
+                self.toast("SEAL OF THE DAWN — BROKEN. A hymn ends; somewhere, a stone stops rolling.")
             elif kind == "bach":
-                self.toast("SEAL OF THE FUGUE — BROKEN. Somewhere, an organ stops mid-note.")
-            if kind == "omid":
+                self.toast("SEAL OF THE FUGUE — BROKEN. The organ falls silent mid-note.")
+            elif kind == "omid":
                 self.toast("Beyond the throne, a stair spirals down into lamplight...")
             if self.seals_broken():
                 self.toast("Both Seals are broken. The throne fog in the castle approach dissolves!")
-            self.save()
             self.boss_ref = None
+            self.save()
         elif e.souls:
             self.souls += e.souls
-            self.float_souls(e)
-        if self.lock_target is e:
-            self.lock_target = None
+            self.floater(e.x, e.y - 150, f"+{e.souls}", (232, 196, 96), 22)
+            self.snd("heal", 0.25)
 
-    def float_souls(self, e):
-        sx, sy, sc = self.project(e.x, e.y)
-        if sx is not None:
-            self.floaters.append(dict(x=sx, y=sy - 40, text=f"+{e.souls}", t=1.2, col=(232, 196, 96)))
-
-    def damage_player(self, dmg, poise_hit=0):
+    def damage_player(self, dmg, poise_hit=0, from_dir=0):
         if self.mode != "play":
             return False
-        if self.roll_t > 0:
-            return False  # i-frames
-        blocking = self.held_block and self.stam > 0 and self.atk is None and self.drink_t <= 0
+        if self.roll_t > 0 or self.iframes_t > 0:
+            return False
+        blocking = self._blocking()
+        frontal = from_dir == 0 or sign(from_dir) == self.facing
         dealt = dmg
         if self.stagger_t > 0:
             dealt = int(dmg * 1.25)
             blocking = False
-        if blocking:
+        if blocking and frontal:
             dealt = max(1, int(dmg * 0.22))
             self.stam -= 16 + poise_hit
             self.stam_delay = 0.7
-            self.snd("hit", 0.5)
+            self.snd("hit", 0.45)
             if self.stam <= 0:
                 self.stam = 0
                 self.stagger_t = 0.9
@@ -900,6 +776,7 @@ class Game:
             self.snd("hurt", 0.8)
         self.hp -= dealt
         self.hurt_t = 0.35
+        self.iframes_t = 0.55
         self.shake_t = 0.22
         self.shake_mag = 5
         if self.drink_t > 0:
@@ -913,32 +790,23 @@ class Game:
             self.die()
         return True
 
-    def try_roll(self):
+    def _blocking(self):
+        return ("block" in self.held and self.atk is None and self.drink_t <= 0
+                and self.roll_t <= 0 and self.stagger_t <= 0 and self.stam > 0)
+
+    def try_roll(self, dir_hint=0):
         if self.roll_t > 0 or self.stagger_t > 0 or self.drink_t > 0:
             return
         if self.stam < 20:
             return
         self.stam -= 20
         self.stam_delay = 0.5
-        # direction from held inputs relative to facing
-        f = (math.cos(self.ang), math.sin(self.ang))
-        r = (-math.sin(self.ang), math.cos(self.ang))
-        mx = my = 0.0
-        if "fwd" in self.held:
-            mx += f[0]; my += f[1]
-        if "back" in self.held:
-            mx -= f[0]; my -= f[1]
-        if "turnl" in self.held:
-            mx -= r[0]; my -= r[1]
-        if "turnr" in self.held:
-            mx += r[0]; my += r[1]
-        if mx == 0 and my == 0:
-            mx, my = f
-        ln = math.hypot(mx, my)
-        self.roll_dx, self.roll_dy = mx / ln, my / ln
-        self.roll_t = 0.34
+        d = dir_hint or self.facing
+        self.roll_dir = d
+        self.roll_t = 0.38
         self.atk = None
         self.snd("roll", 0.6)
+        self.dust(self.px, GROUND, 6)
 
     def try_estus(self):
         if self.estus <= 0:
@@ -953,34 +821,25 @@ class Game:
         self.drink_done = False
         self.snd("heal", 0.5)
 
-    # ---------- particles / floaters (screen space via project) ----------
-    def project(self, ex, ey):
-        """tile-space -> (sx, ground_y, scale) or (None,None,None)."""
-        dx, dy = ex - self.px, ey - self.py
-        ca, sa = math.cos(self.ang), math.sin(self.ang)
-        depth = dx * ca + dy * sa
-        lat = -dx * sa + dy * ca
-        if depth < 0.12:
-            return None, None, None
-        d = depth
-        if self.in_arena:
-            d = 0.55 + depth * 0.45
-        sx = 480 + lat / (d + 0.28) * 330
-        ground = 380 + 118 / (d + 0.22)
-        scale = 330 / (d + 0.25)
-        return sx, ground, scale
-
-    def spawn_sparks(self, tx, ty, n, col):
-        sx, gy, sc = self.project(tx, ty)
-        if sx is None:
-            return
-        y = gy - (sc or 100) * 0.55
+    # ---------- fx helpers ----------
+    def burst(self, x, y, n, col, speed=180):
         for _ in range(n):
-            a = self.rng.uniform(0, 6.28)
-            sp = self.rng.uniform(30, 160)
-            self.particles.append(dict(
-                x=sx, y=y, vx=math.cos(a) * sp, vy=math.sin(a) * sp - 40,
-                t=self.rng.uniform(0.25, 0.6), col=col, size=self.rng.randint(2, 5)))
+            a = self.rng.uniform(0, math.tau)
+            sp = self.rng.uniform(speed * 0.3, speed)
+            self.particles.append(dict(x=x, y=y, vx=math.cos(a) * sp,
+                                       vy=math.sin(a) * sp - 40,
+                                       t=self.rng.uniform(0.25, 0.6), col=col,
+                                       size=self.rng.randint(2, 5), grav=520, homing=False))
+
+    def dust(self, x, y, n):
+        for _ in range(n):
+            self.particles.append(dict(x=x + self.rng.uniform(-14, 14), y=y - 3,
+                                       vx=self.rng.uniform(-50, 50), vy=self.rng.uniform(-46, -8),
+                                       t=self.rng.uniform(0.3, 0.7), col=(168, 158, 140),
+                                       size=self.rng.randint(3, 6), grav=-60, homing=False))
+
+    def floater(self, x, y, text, col, size=20):
+        self.floaters.append(dict(x=x, y=y, text=text, t=1.1, col=col, size=size))
 
     # ---------- enemy AI ----------
     def update_enemy(self, e, dt):
@@ -989,193 +848,474 @@ class Game:
             return
         if e.flash_t > 0:
             e.flash_t -= dt
-        if e.poise_regen_t > 0:
-            e.poise_regen_t -= dt
-            if e.poise_regen_t <= 0:
+        if e.hurt_t > 0:
+            e.hurt_t -= dt
+        if e.poise_regen > 0:
+            e.poise_regen -= dt
+            if e.poise_regen <= 0:
                 e.poise = e.poise_max
-        if e.intro_t > 0:
-            e.intro_t -= dt
-            e.ang = ang_of(self.px - e.x, self.py - e.y)
-            return
-        dx, dy = self.px - e.x, self.py - e.y
-        dist = math.hypot(dx, dy)
-        want_ang = ang_of(dx, dy)
-        if not e.aggro:
-            aggro_r = 6.0 if e.cast else 4.6
-            if dist < aggro_r and self.mode == "play":
+        dx = self.px - e.x
+        dist = abs(dx)
+        if e.state == "intro":
+            e.t += dt
+            e.facing = sign(dx) or 1
+            if e.t > 1.3:
+                e.state = "chase"
                 e.aggro = True
+            return
+        if not e.aggro:
+            if dist < e.aggro_r and abs(self.py - GROUND) < 200 and self.mode == "play":
+                e.aggro = True
+                e.facing = sign(dx) or 1
                 if e.boss_kind:
-                    self.snd("roar", 0.7)
+                    self.snd("roar", 0.6)
             else:
-                e.ang = math.pi / 2
-                e.run_t += dt * 0.4
+                e.anim_t += dt * 0.6
                 return
-        e.ang = want_ang
+        e.facing = sign(dx) or e.facing
         spd_mul = 1.35 if (e.boss_kind == "omid" and e.enraged) else 1.0
 
         if e.state == "stagger":
             e.t += dt
             if e.t >= 1.6:
-                e.state = "idle"
+                e.state = "chase"
                 e.t = 0
             return
 
         if e.state in ("idle", "chase"):
-            e.run_t += dt
-            move = False
+            e.state = "chase"
+            # boss specials first
+            if e.boss_kind and self._boss_special(e, dist, dt):
+                return
             if e.cast:
                 e.cast_cd -= dt
                 if dist > e.rng:
-                    move = True
-                elif dist < 2.0:
-                    # back away
-                    dd = max(dist, 0.05)
-                    self._enemy_move(e, -dx / dd * e.spd * 0.6 * dt * spd_mul,
-                                     -dy / dd * e.spd * 0.6 * dt * spd_mul)
-                if e.cast_cd <= 0 and dist < 6.5 and dist > 0.8:
+                    self._move_enemy(e, sign(dx) * e.spd * spd_mul * dt)
+                elif dist < 200:
+                    self._move_enemy(e, -sign(dx) * e.spd * 0.55 * spd_mul * dt)
+                if e.cast_cd <= 0 and dist < 620 and dist > 70:
                     e.state = "cast"
                     e.t = 0
                     self.snd("projectile", 0.4)
-                    return
-            else:
-                if dist > e.rng * 0.92:
-                    move = True
-            if move and dist > 0.05:
-                self._enemy_move(e, dx / dist * e.spd * dt * spd_mul,
-                                 dy / dist * e.spd * dt * spd_mul)
-                e.state = "chase"
-            # boss specials
-            if e.boss_kind and dist < 7.5:
-                e.special_cd -= dt * (1.3 if e.boss_kind == "omid" and e.enraged else 1.0)
-                if e.special_cd <= 0:
-                    if self.boss_special(e, dist):
-                        e.special_cd = self.rng.uniform(4.5, 7.0) if e.boss_kind != "bach" else self.rng.uniform(5.0, 7.5)
-                        return
-            # attack?
-            if not e.cast and dist < e.rng + 0.25 and self.mode == "play":
+                return
+            if dist > e.rng * 0.94:
+                self._move_enemy(e, sign(dx) * e.spd * spd_mul * dt)
+            elif self.mode == "play" and abs(self.py - e.y) < 130:
                 e.state = "windup"
                 e.t = 0
                 e.strike_hit = False
-            elif e.boss_kind == "buddha" and dist < e.rng + 0.3 and self.mode == "play":
-                e.state = "windup"
-                e.t = 0
-                e.strike_hit = False
+                e.combo_left = 1 if (e.boss_kind == "omid" and self.rng.random() < 0.45) else 0
             return
 
         if e.state == "cast":
             e.t += dt
-            dur = 0.85 if e.boss_kind == "bach" else 0.7
+            dur = 0.9 if e.boss_kind == "bach" else 0.75
+            if e.boss_kind == "buddha":
+                dur = 1.1
             if e.t >= dur:
                 e.state = "recover"
                 e.t = 0
-                e.cast_cd = self.rng.uniform(1.8, 3.0)
-                self.fire_projectile(e)
+                e.cast_cd = self.rng.uniform(2.2, 3.4)
+                self._fire_boss_cast(e)
             return
 
         if e.state == "windup":
             e.t += dt
-            if e.t >= e.windup_t:
+            if e.t >= e.windup:
                 e.state = "strike"
                 e.t = 0
                 e.strike_hit = False
-                self.snd("swing", 0.45)
+                self.snd("swing", 0.4)
             return
 
         if e.state == "strike":
             e.t += dt
-            # small lunge forward
-            self._enemy_move(e, math.cos(e.ang) * 1.6 * dt, math.sin(e.ang) * 1.6 * dt)
-            if not e.strike_hit and e.t >= e.strike_t * 0.45:
+            self._move_enemy(e, e.facing * 130 * dt * spd_mul)
+            if not e.strike_hit and e.t >= e.strike_dur * 0.45:
                 e.strike_hit = True
-                if dist < e.rng + 0.55:
-                    self.damage_player(e.dmg, poise_hit=8)
-            if e.t >= e.strike_t:
-                e.state = "recover"
-                e.t = 0
+                reach = e.rng + 34
+                if abs(self.px - e.x) < reach and sign(self.px - e.x) == e.facing \
+                        and abs(self.py - e.y) < 140:
+                    self.damage_player(e.dmg, poise_hit=8, from_dir=self.px - e.x)
+            if e.t >= e.strike_dur:
+                if e.combo_left > 0:
+                    e.combo_left -= 1
+                    e.state = "windup"
+                    e.t = 0
+                    e.strike_hit = False
+                else:
+                    e.state = "recover"
+                    e.t = 0
             return
 
         if e.state == "recover":
             e.t += dt
-            if e.t >= e.recover_t:
-                e.state = "idle"
+            if e.t >= e.recover_dur:
+                e.state = "chase"
                 e.t = 0
             return
 
-    def _enemy_move(self, e, dx, dy):
-        # simple wall slide via collide on a proxy object
-        class P:
-            pass
-        p = P()
-        p.x, p.y = e.x, e.y
-        self.collide_move(p, dx, dy, 0.30)
-        e.x, e.y = p.x, p.y
+    def _move_enemy(self, e, dx):
+        nx = clamp(e.x + dx, 50, self.spec["length"] - 50)
+        e.x = nx
+        e.anim_t += abs(dx) / 9.0
 
-    def boss_special(self, e, dist):
-        """Returns True if a special action was triggered."""
+    def _boss_special(self, e, dist, dt):
+        """Returns True if a special action was taken this frame."""
         k = e.boss_kind
-        if k == "jesus":
-            if dist > 2.2 and self.mode == "play":
-                self.smite_marks.append(dict(x=self.px, y=self.py, t=0.95))
-                self.snd("lockon", 0.5)
-                return True
-            return False
-        if k == "bach":
-            if dist > 1.6:
-                e.state = "cast"
-                e.t = 0
-                return True
-            return False
         if k == "buddha":
-            if dist > 2.4 and dist < 7.0:
+            # meditation heal when player keeps distance
+            if dist > 430:
+                e.meditate_t += dt
+                if e.meditate_t > 1.2 and e.hp < e.maxhp:
+                    e.hp = min(e.maxhp, e.hp + 6 * dt)
+                    if self.rng.random() < 0.3:
+                        self.particles.append(dict(x=e.x + self.rng.uniform(-30, 30),
+                                                   y=e.y - self.rng.uniform(0, 130),
+                                                   vx=0, vy=-30, t=0.5, col=(246, 204, 120),
+                                                   size=3, grav=0, homing=False))
+                    return True   # stays meditating (no move this frame)
+            else:
+                e.meditate_t = 0
+            if dist > 250 and dist < 700:
                 e.state = "cast"
                 e.t = 0
                 self.snd("projectile", 0.5)
                 return True
             return False
-        if k == "omid":
-            if dist > 2.6 and dist < 7.0 and e.phase2:
-                # knife throw
-                self._spawn_proj(e.x, e.y, self.px, self.py, 12, "knife")
-                self.snd("projectile", 0.5)
-                return True
+        e.special_cd -= dt * (1.3 if (k == "omid" and e.enraged) else 1.0)
+        if e.special_cd > 0:
             return False
+        if k == "jesus":
+            if dist > 240 and self.mode == "play":
+                self.smite_marks.append(dict(x=self.px, y=GROUND, t=0.95, struck=False))
+                self.snd("lockon", 0.5)
+                e.special_cd = self.rng.uniform(5.5, 7.5)
+                return True
+        elif k == "bach":
+            if dist > 210:
+                e.state = "cast"
+                e.t = 0
+                e.special_cd = self.rng.uniform(4.5, 6.5)
+                return True
+        elif k == "omid":
+            if e.phase2 and 280 < dist < 720:
+                self._spawn_proj(e.x + e.facing * 30, e.y - 100, self.dmg_knife(e), "knife")
+                e.special_cd = self.rng.uniform(4.0, 6.0)
+                return True
         return False
 
-    def fire_projectile(self, e):
-        k = e.boss_kind
-        if k == "bach":
-            base = ang_of(self.px - e.x, self.py - e.y)
-            for off in (-0.28, -0.14, 0.0, 0.14, 0.28):
-                a = base + off
-                self.projectiles.append(Projectile(
-                    e.x + math.cos(a) * 0.5, e.y + math.sin(a) * 0.5,
-                    math.cos(a) * 3.4, math.sin(a) * 3.4, 13, "note"))
-            self.snd("projectile", 0.6)
-        elif k == "buddha":
-            base = ang_of(self.px - e.x, self.py - e.y)
-            for off in (-0.2, 0.0, 0.2):
-                a = base + off
-                self.projectiles.append(Projectile(
-                    e.x + math.cos(a) * 0.6, e.y + math.sin(a) * 0.6,
-                    math.cos(a) * 2.4, math.sin(a) * 2.4, 17, "wave"))
-            self.snd("projectile", 0.6)
-        elif e.cast or k == "namjoo":
-            self._spawn_proj(e.x, e.y, self.px, self.py, e.dmg, "orb")
-        else:
-            self._spawn_proj(e.x, e.y, self.px, self.py, e.dmg, "orb")
+    def dmg_knife(self, e):
+        return 12
 
-    def _spawn_proj(self, x, y, tx, ty, dmg, kind):
-        a = ang_of(tx - x, ty - y)
-        sp = 3.6 if kind == "orb" else 4.2
-        self.projectiles.append(Projectile(x + math.cos(a) * 0.4, y + math.sin(a) * 0.4,
-                                           math.cos(a) * sp, math.sin(a) * sp, dmg, kind))
+    def _fire_boss_cast(self, e):
+        if e.boss_kind == "bach":
+            # five-note fan aimed at the player's chest height
+            for off in (-0.28, -0.14, 0.0, 0.14, 0.28):
+                vx = e.facing * 330 * math.cos(off)
+                vy = (self.py - 90 - (e.y - 122)) * 0.35 + off * -160
+                self.projectiles.append(Projectile(e.x + e.facing * 44, e.y - 122, vx, vy, 13, "note"))
+            self.snd("projectile", 0.6)
+        elif e.boss_kind == "buddha":
+            for off in (-0.22, 0.0, 0.22):
+                vx = e.facing * 235
+                vy = off * -170
+                self.projectiles.append(Projectile(e.x + e.facing * 54, e.y - 110, vx, vy, 17, "wave"))
+            self.snd("projectile", 0.6)
+        elif e.boss_kind == "jesus":
+            self._spawn_proj(e.x + e.facing * 40, e.y - 120, e.dmg, "orb")
+        elif e.cast or e.kind == "cultist":
+            self._spawn_proj(e.x + e.facing * 36, e.y - 118, e.dmg, "orb")
+        # cultist motes
+        self.burst(e.x + e.facing * 40, e.y - 118, 5, (196, 150, 255), 90)
+
+    def _spawn_proj(self, x, y, dmg, kind):
+        sp = 350 if kind == "orb" else 430
+        vx = self.facing * sp
+        vy = clamp((self.py - 80 - y) * 0.5, -160, 160)
+        self.projectiles.append(Projectile(x, y, vx, vy, dmg, kind))
+
+    def _enemy_separation(self):
+        alive = [e for e in self.enemies if not e.dead]
+        for i in range(len(alive)):
+            for j in range(i + 1, len(alive)):
+                a, b = alive[i], alive[j]
+                d = b.x - a.x
+                if abs(d) < 46:
+                    push = (46 - abs(d)) * 0.5
+                    a.x -= sign(d or 1) * push
+                    b.x += sign(d or 1) * push
+
+    # ---------- player update ----------
+    def update_player(self, dt, held, pressed):
+        # stamina
+        if self.stam_delay > 0:
+            self.stam_delay -= dt
+        elif self.stam < self.stam_max():
+            self.stam = min(self.stam_max(), self.stam + 27 * dt)
+        if self.iframes_t > 0:
+            self.iframes_t -= dt
+        if self.hurt_t > 0:
+            self.hurt_t -= dt
+        if self.stagger_t > 0:
+            self.stagger_t -= dt
+        if self.coyote > 0:
+            self.coyote -= dt
+        if self.jump_buf > 0:
+            self.jump_buf -= dt
+
+        # --- roll ---
+        if self.roll_t > 0:
+            self.roll_t -= dt
+            sp = 540 * (0.45 + 0.55 * (self.roll_t / 0.38))
+            self.px += self.roll_dir * sp * dt
+            if self.on_ground and self.rng.random() < 0.5:
+                self.dust(self.px, self.py, 1)
+            self._clamp_player()
+            self._platform_physics(dt, air_roll=True)
+            return
+
+        # --- turning / facing ---
+        move_dir = 0
+        if "left" in held:
+            move_dir = -1
+        if "right" in held:
+            move_dir = 1
+        if move_dir:
+            self.facing = move_dir
+
+        # double-tap dash-roll
+        for dname, dval in (("left", -1), ("right", 1)):
+            if dname + "_tap" in pressed:
+                last = self.last_dir_tap.get(dname, -9)
+                if self.time - last < 0.28 and self.atk is None:
+                    self.try_roll(dval)
+                self.last_dir_tap[dname] = self.time
+
+        locked = self.atk is not None or self.drink_t > 0 or self.stagger_t > 0
+        spd = 268
+        if self._blocking():
+            spd *= 0.45
+        if self.atk:
+            spd *= 0.38
+        if self.drink_t > 0 or self.stagger_t > 0:
+            spd = 0
+        self.pvx = move_dir * spd
+        # attack forward step
+        if self.atk and self.on_ground:
+            a = self.atk
+            if a["t"] < a["dur"] * 0.45:
+                step_sp = 190 if a["kind"] == "heavy" else 130
+                self.px += self.facing * step_sp * dt
+        self.px += self.pvx * dt
+        if move_dir and self.on_ground and not self.atk:
+            self.run_phase += dt * (7.5 if not self._blocking() else 4.0)
+            if self.rng.random() < dt * 6:
+                self.dust(self.px - self.facing * 10, self.py, 1)
+        self._clamp_player()
+
+        # --- jump ---
+        if "jump" in pressed:
+            self.jump_buf = 0.12
+        if self.jump_buf > 0 and (self.on_ground or self.coyote > 0) and not locked:
+            self.pvy = -830
+            self.on_ground = False
+            self.coyote = 0
+            self.jump_buf = 0
+            self.snd("jump", 0.35)
+            self.dust(self.px, self.py, 4)
+        self._platform_physics(dt)
+
+        # --- attack progress ---
+        if self.atk:
+            a = self.atk
+            a["t"] += dt
+            heavy = a["kind"] == "heavy"
+            hit_at = a["dur"] * (0.42 if not heavy else 0.5)
+            if not a["hit_done"] and a["t"] >= hit_at:
+                a["hit_done"] = True
+                self._attack_hit(heavy)
+            if a["t"] >= a["dur"]:
+                self.atk = None
+                if self.atk_buffer is not None:
+                    buf = self.atk_buffer
+                    self.atk_buffer = None
+                    self.try_attack(buf)
+
+        # --- drink ---
+        if self.drink_t > 0:
+            self.drink_t -= dt
+            if not self.drink_done and self.drink_t <= 0.35:
+                self.drink_done = True
+                self.estus -= 1
+                heal = int(self.hp_max() * 0.45) + 20
+                self.hp = min(self.hp_max(), self.hp + heal)
+                self.snd("heal", 0.7)
+                self.floater(self.px, self.py - 170, f"+{heal}", (120, 230, 140), 26)
+                self.burst(self.px, self.py - 90, 8, (140, 240, 150), 90)
+
+        # --- pressed actions ---
+        if "attack" in pressed:
+            self.try_attack(False)
+        if "heavy" in pressed:
+            self.try_attack(True)
+        if "roll" in pressed:
+            self.try_roll(move_dir or self.facing)
+        if "estus" in pressed:
+            self.try_estus()
+        if "interact" in pressed:
+            self.do_interact()
+
+    def _clamp_player(self):
+        spec = self.spec
+        lo, hi = 46, spec["length"] - 46
+        # Moses ward barrier (crypt east door)
+        if self.level_id == "crypt" and not self.flags.get("ward_open"):
+            ward_x = 3060
+            if self.px > ward_x and getattr(self, "_ward_side", 0) >= 0:
+                self.px = ward_x
+                self.pvx = min(self.pvx, 0)
+            elif self.px < ward_x:
+                self._ward_side = -1
+            else:
+                self._ward_side = 1
+        self.px = clamp(self.px, lo, hi)
+
+    def _platform_physics(self, dt, air_roll=False):
+        if not self.on_ground:
+            self.pvy += 2200 * dt
+            self.pvy = min(self.pvy, 1400)
+        prev_bottom = self.py
+        self.py += self.pvy * dt
+        ground = GROUND
+        # one-way platforms: land when falling onto top
+        landed = False
+        if self.pvy >= 0:
+            cand = GROUND
+            for (x0, x1, top) in self.spec.get("platforms", []):
+                if x0 - 6 <= self.px <= x1 + 6 and prev_bottom <= top + 2 and self.py >= top:
+                    cand = min(cand, top)
+            if self.py >= cand:
+                self.py = cand
+                landed = True
+        if self.py >= GROUND:
+            self.py = GROUND
+            landed = True
+        if landed:
+            if not self.on_ground and self.pvy > 500:
+                self.dust(self.px, GROUND, 5)
+            self.pvy = 0
+            self.on_ground = True
+            self.coyote = 0.1
+        elif self.on_ground and self.pvy > 0:
+            self.on_ground = False
+
+    # ---------- projectiles / smites / dio ----------
+    def update_projectiles(self, dt):
+        for p in self.projectiles:
+            if p.dead:
+                continue
+            p.life -= dt
+            p.vy += p.grav * dt
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            if p.life <= 0 or p.y >= GROUND - 2 or p.x < 10 or p.x > self.spec["length"] - 10:
+                p.dead = True
+                self.dust(p.x, min(p.y, GROUND), 3)
+                continue
+            if self.rng.random() < 0.6:
+                self.particles.append(dict(x=p.x, y=p.y, vx=self.rng.uniform(-15, 15),
+                                           vy=self.rng.uniform(-20, 10), t=0.3,
+                                           col=(210, 200, 180), size=3, grav=0, homing=False))
+            if p.friendly:
+                t = p.target
+                if t and not t.dead and math.hypot(p.x - t.x, p.y - (t.y - 90)) < 46:
+                    p.dead = True
+                    self.damage_enemy(t, p.dmg, 12, False)
+                    self.snd("hit", 0.5)
+                continue
+            if math.hypot(p.x - self.px, p.y - (self.py - 78)) < 34:
+                p.dead = True
+                self.damage_player(p.dmg, poise_hit=6, from_dir=p.x - self.px)
+                self.burst(p.x, p.y, 6, (220, 200, 180), 130)
+        self.projectiles = [p for p in self.projectiles if not p.dead]
+
+    def update_smites(self, dt):
+        for m in self.smite_marks:
+            m["t"] -= dt
+            if m["t"] <= 0 and not m["struck"]:
+                m["struck"] = True
+                self.snd("smite", 0.85)
+                self.shake_t = max(self.shake_t, 0.18)
+                self.shake_mag = 6
+                for i in range(14):
+                    self.particles.append(dict(x=m["x"] + self.rng.uniform(-16, 16),
+                                               y=GROUND - self.rng.uniform(0, 210),
+                                               vx=self.rng.uniform(-30, 30), vy=self.rng.uniform(-160, -40),
+                                               t=self.rng.uniform(0.3, 0.6), col=(255, 224, 130),
+                                               size=4, grav=0, homing=False))
+                if abs(self.px - m["x"]) < 58 and abs(self.py - GROUND) < 40:
+                    self.damage_player(24, poise_hit=10, from_dir=1)
+        self.smite_marks = [m for m in self.smite_marks if not m.get("struck")]
+
+    def update_dio(self, dt):
+        if not self.flags.get("dio_help") or not self.in_arena or self.level_id != "jesus":
+            return
+        if self.boss_dead.get("jesus") or not self.boss_ref or self.boss_ref.dead:
+            return
+        self.dio_cd -= dt
+        if self.dio_cd <= 0:
+            self.dio_cd = self.rng.uniform(5.0, 7.0)
+            boss = self.boss_ref
+            sx = self.px - self.facing * 160
+            sy = self.py - 190
+            vx = (boss.x - sx) * 1.1
+            vy = -260
+            self.projectiles.append(Projectile(sx, sy, vx, vy, 26, "stone",
+                                               friendly=True, target=boss, grav=520))
+            self.snd("projectile", 0.5)
+            if not self.flags.get("dio_thrown"):
+                self.flags["dio_thrown"] = True
+                self.toast("DIO hurls a stone of moral support!")
+
+    # ---------- fx update ----------
+    def tick_fx(self, dt):
+        pcx, pcy = self.px, self.py - 80
+        for p in self.particles:
+            p["t"] -= dt
+            if p.get("homing"):
+                dx, dy = pcx - p["x"], pcy - p["y"]
+                d = math.hypot(dx, dy) or 1
+                p["vx"] += dx / d * 1400 * dt
+                p["vy"] += dy / d * 1400 * dt
+                p["vx"] *= 0.96
+                p["vy"] *= 0.96
+                if d < 26:
+                    p["t"] = 0
+            else:
+                p["vy"] += p.get("grav", 0) * dt
+            p["x"] += p["vx"] * dt
+            p["y"] += p["vy"] * dt
+        self.particles = [p for p in self.particles if p["t"] > 0]
+        for f in self.floaters:
+            f["t"] -= dt
+            f["y"] -= 40 * dt
+        self.floaters = [f for f in self.floaters if f["t"] > 0]
+        # bonfire embers
+        spec = self.spec
+        if not self.in_arena and spec.get("bonfire_x"):
+            if self.rng.random() < dt * 14:
+                bx = spec["bonfire_x"]
+                self.particles.append(dict(x=bx + self.rng.uniform(-16, 16), y=GROUND - 30,
+                                           vx=self.rng.uniform(-14, 14), vy=self.rng.uniform(-90, -40),
+                                           t=self.rng.uniform(0.6, 1.3), col=(255, 170, 80),
+                                           size=3, grav=-120, homing=False))
 
     # ---------- main step ----------
     def step(self, dt, held, pressed):
         self.held = held
-        self.held_block = "block" in held
-        self.time += dt
-        # fades always tick
+        self._pressed = pressed
+        # fades tick in real time
         if self.fade_dir == 1:
             self.fade += dt / 0.35
             if self.fade >= 1:
@@ -1191,18 +1331,20 @@ class Game:
                 self.fade_dir = 0
         if self.banner:
             txt, col, t, dur = self.banner
-            t -= dt
-            self.banner = (txt, col, t, dur) if t > 0 else None
+            self.banner = (txt, col, t - dt, dur) if t - dt > 0 else None
         if self.location_banner:
             txt, t = self.location_banner
             self.location_banner = (txt, t - dt) if t - dt > 0 else None
         self.toasts = [(t, x - dt) for (t, x) in self.toasts if x - dt > 0]
         self.shake_t = max(0.0, self.shake_t - dt)
-
         if "mute" in pressed and self.sfx:
-            self.sfx.toggle_mute()
+            try:
+                self.sfx.toggle_mute()
+            except Exception:
+                pass
 
         if self.mode == "title":
+            self.time += dt
             if "confirm" in pressed:
                 if self.has_save:
                     self.continue_game()
@@ -1213,10 +1355,12 @@ class Game:
             return
         if self.mode == "dead":
             self.dead_t += dt
-            if self.dead_t > 2.8 and ("confirm" in pressed or self.dead_t > 3.6):
+            self.tick_fx(dt * 0.3)
+            if self.dead_t > 2.4 and ("confirm" in pressed or self.dead_t > 3.4):
                 self.respawn()
             return
         if self.mode == "win":
+            self.time += dt
             if "confirm" in pressed:
                 self.mode = "title"
                 self.has_save = os.path.exists(SAVE_PATH)
@@ -1229,25 +1373,34 @@ class Game:
                 self.has_save = os.path.exists(SAVE_PATH)
             return
 
-        # --- play ---
+        # play
+        if self.hitstop > 0:
+            self.hitstop -= dt
+            return
+        if self.slowmo_t > 0:
+            self.slowmo_t -= dt
+            self.time_scale = 0.25
+        else:
+            self.time_scale = min(1.0, self.time_scale + dt * 2.5)
+        dt *= self.time_scale
+        self.time += dt
         self.playtime += dt
+
         if "cancel" in pressed and self.sub == "explore":
             self.mode = "pause"
             return
 
         if self.sub == "dialogue" and self.dialog:
             d = self.dialog
-            if d.get("choice") and d["idx"] == len(d["lines"]) - 1:
+            on_choice = d.get("choice") and d["idx"] == len(d["lines"]) - 1
+            if on_choice:
                 if "num1" in pressed:
                     self.advance_dialog(1)
                 elif "num2" in pressed:
                     self.advance_dialog(2)
-                elif "confirm" in pressed:
-                    # confirm advances lines until choice page
-                    self.advance_dialog(1)
-            elif "confirm" in pressed or "advance" in pressed:
+            elif "interact" in pressed or "confirm" in pressed:
                 self.advance_dialog(1)
-            self._tick_particles(dt)
+            self.tick_fx(dt)
             return
 
         if self.sub == "bonfire":
@@ -1257,33 +1410,41 @@ class Game:
                 self.buy_level("str")
             elif "num3" in pressed:
                 self.buy_level("end")
-            elif "confirm" in pressed or "cancel" in pressed or "interact" in pressed:
+            elif "interact" in pressed or "cancel" in pressed or "confirm" in pressed:
                 self.sub = "explore"
-            self._tick_particles(dt)
+            self.tick_fx(dt)
             return
 
         # explore
-        self._update_player(dt, held, pressed)
+        # double-tap detection (pressed edges from main loop events)
+        for dname in ("left", "right"):
+            if dname + "_tap" in pressed:
+                pass  # handled inside update_player via pressed set
+        self.update_player(dt, held, pressed)
         for e in list(self.enemies):
             self.update_enemy(e, dt)
         self._enemy_separation()
-        self._update_projectiles(dt)
-        self._update_smites(dt)
-        self._update_dio(dt)
-        self._check_stairs()
-        self._check_bloodstain()
-        self._tick_particles(dt)
-        self.enemies = [e for e in self.enemies if not (e.dead and e.death_t > 0.9)]
-
-        # lock-on management
-        if self.lock_snd_t > 0:
-            self.lock_snd_t -= dt
-        tgt = self._acquire_target(4.2, 1.5)
-        if tgt is not self.lock_target:
-            self.lock_target = tgt
-            if tgt is not None and self.lock_snd_t <= 0:
-                self.snd("lockon", 0.35)
-                self.lock_snd_t = 0.8
+        self.update_projectiles(dt)
+        self.update_smites(dt)
+        self.update_dio(dt)
+        self.tick_fx(dt)
+        self.enemies = [e for e in self.enemies if not (e.dead and e.death_t > 1.1)]
+        # bloodstain reclaim
+        bs = self.bloodstain
+        if bs and not self.in_arena and bs["level"] == self.level_id:
+            if abs(bs["x"] - self.px) < 46 and abs(self.py - GROUND) < 60:
+                self.souls += bs["souls"]
+                self.toast(f"Souls reclaimed: +{bs['souls']}")
+                self.snd("bonfire", 0.5)
+                self.burst(self.px, self.py - 90, 12, (120, 230, 140), 120)
+                self.bloodstain = None
+                self.save()
+        # camera follow (smooth)
+        spec = self.spec
+        target = clamp(self.px + self.facing * 110 - VW // 2, 0, max(0, spec["length"] - VW))
+        if spec["length"] <= VW:
+            target = (spec["length"] - VW) / 2
+        self.cam_x += (target - self.cam_x) * min(1.0, dt * 6)
 
     def buy_level(self, stat):
         cost = self.level_cost(stat)
@@ -1300,856 +1461,537 @@ class Game:
         else:
             self.end += 1
             self.stam = self.stam_max()
-        self.snd("bonfire", 0.6)
         new_lvl = {"vit": self.vit, "str": self.str_, "end": self.end}[stat]
         self.toast(f"{stat.upper()} raised to {new_lvl}!")
+        self.snd("bonfire", 0.6)
         self.save()
 
-    def _update_player(self, dt, held, pressed):
-        # stamina regen
-        if self.stam_delay > 0:
-            self.stam_delay -= dt
-        elif self.stam < self.stam_max():
-            self.stam = min(self.stam_max(), self.stam + 26 * dt)
+    # ---------- drawing ----------
+    def vignette(self):
+        if self._vignette is None:
+            small = pygame.Surface((320, 180), pygame.SRCALPHA)
+            for i in range(320):
+                for j in range(0, 180, 2):
+                    dx = (i - 160) / 160
+                    dy = (j - 90) / 90
+                    d = math.sqrt(dx * dx + dy * dy)
+                    a = int(150 * clamp((d - 0.55) / 0.8, 0, 1) ** 1.5)
+                    if a > 2:
+                        small.set_at((i, j), (2, 2, 6, a))
+                        if j + 1 < 180:
+                            small.set_at((i, j + 1), (2, 2, 6, a))
+            self._vignette = pygame.transform.smoothscale(small, (VW, VH))
+        return self._vignette
 
-        if self.stagger_t > 0:
-            self.stagger_t -= dt
-
-        if self.roll_t > 0:
-            self.roll_t = max(0.0, self.roll_t - dt)
-            sp = 5.6 * (self.roll_t / 0.34 + 0.35)
-            class P:
-                pass
-            p = P()
-            p.x, p.y = self.px, self.py
-            self.collide_move(p, self.roll_dx * sp * dt, self.roll_dy * sp * dt, 0.30)
-            self.px, self.py = p.x, p.y
-        else:
-            # turning
-            turn_spd = 2.9
-            if "turnl" in held:
-                self.ang -= turn_spd * dt
-            if "turnr" in held:
-                self.ang += turn_spd * dt
-            # movement
-            slow = 1.0
-            if self.atk:
-                slow = 0.35
-            if self.drink_t > 0:
-                slow = 0.0
-            if self.stagger_t > 0:
-                slow = 0.0
-            if self.held_block:
-                slow *= 0.55
-            spd = 2.5 * slow
-            fx, fy = math.cos(self.ang), math.sin(self.ang)
-            mvx = mvy = 0.0
-            if "fwd" in held:
-                mvx += fx; mvy += fy
-            if "back" in held:
-                mvx -= fx; mvy -= fy
-            if mvx or mvy:
-                ln = math.hypot(mvx, mvy)
-                class P:
-                    pass
-                p = P()
-                p.x, p.y = self.px, self.py
-                self.collide_move(p, mvx / ln * spd * dt, mvy / ln * spd * dt, 0.32)
-                self.px, self.py = p.x, p.y
-
-        # attack progress
-        if self.atk:
-            a = self.atk
-            a["t"] += dt
-            hit_time = a["dur"] * (0.45 if a["kind"] == "light" else 0.55)
-            if not a["hit_done"] and a["t"] >= hit_time:
-                a["hit_done"] = True
-                self._player_attack_hit()
-            if a["t"] >= a["dur"]:
-                self.atk = None
-                if self.atk_buffer is not None:
-                    heavy = self.atk_buffer
-                    self.atk_buffer = None
-                    self.try_attack(heavy)
-
-        # drink progress
-        if self.drink_t > 0:
-            self.drink_t -= dt
-            if not self.drink_done and self.drink_t <= 0.3:
-                self.drink_done = True
-                self.estus -= 1
-                heal = int(self.hp_max() * 0.45) + 20
-                self.hp = min(self.hp_max(), self.hp + heal)
-                self.snd("heal", 0.7)
-                sx, gy, sc = self.project(self.px + math.cos(self.ang), self.py + math.sin(self.ang))
-                if sx:
-                    self.floaters.append(dict(x=sx, y=gy - 80, text=f"+{heal}", t=1.1, col=(120, 230, 140)))
-
-        # pressed actions
-        if "attack" in pressed:
-            self.try_attack(False)
-        if "heavy" in pressed:
-            self.try_attack(True)
-        if "roll" in pressed:
-            self.try_roll()
-        if "estus" in pressed:
-            self.try_estus()
-        if "interact" in pressed:
-            self.do_interact()
-
-        if self.hurt_t > 0:
-            self.hurt_t -= dt
-
-    def _enemy_separation(self):
-        alive = [e for e in self.enemies if not e.dead]
-        for i in range(len(alive)):
-            for j in range(i + 1, len(alive)):
-                a, b = alive[i], alive[j]
-                dx, dy = b.x - a.x, b.y - a.y
-                d = math.hypot(dx, dy)
-                if 0 < d < 0.62:
-                    push = (0.62 - d) * 0.5
-                    ux, uy = dx / d, dy / d
-                    self._enemy_move(a, -ux * push, -uy * push)
-                    self._enemy_move(b, ux * push, uy * push)
-
-    def _update_projectiles(self, dt):
-        for p in self.projectiles:
-            if p.dead:
-                continue
-            p.life -= dt
-            p.x += p.vx * dt
-            p.y += p.vy * dt
-            gx, gy = int(math.floor(p.x)), int(math.floor(p.y))
-            if self.is_solid(gx, gy) or p.life <= 0:
-                p.dead = True
-                self.spawn_sparks(p.x, p.y, 4, (200, 200, 220))
-                continue
-            if p.friendly:
-                t = p.target
-                if t and not t.dead and math.hypot(p.x - t.x, p.y - t.y) < 0.45:
-                    p.dead = True
-                    self.damage_enemy(t, p.dmg, 10, from_front=False)
-                    self.snd("hit", 0.5)
-                continue
-            if math.hypot(p.x - self.px, p.y - self.py) < 0.42:
-                p.dead = True
-                self.damage_player(p.dmg, poise_hit=6)
-        self.projectiles = [p for p in self.projectiles if not p.dead]
-
-    def _update_smites(self, dt):
-        for m in self.smite_marks:
-            m["t"] -= dt
-            if m["t"] <= 0 and not m.get("struck"):
-                m["struck"] = True
-                self.snd("smite", 0.8)
-                self.shake_t = 0.25
-                self.shake_mag = 6
-                self.spawn_sparks(m["x"], m["y"], 16, (255, 220, 120))
-                if math.hypot(m["x"] - self.px, m["y"] - self.py) < 0.8:
-                    self.damage_player(24, poise_hit=10)
-        self.smite_marks = [m for m in self.smite_marks if not m.get("struck")]
-
-    def _update_dio(self, dt):
-        if not self.flags.get("dio_help") or self.boss_dead.get("jesus"):
-            return
-        if not self.in_arena or self.area != "jesus":
-            return
-        self.dio_cd = getattr(self, "dio_cd", 3.0) - dt
-        if self.dio_cd <= 0:
-            self.dio_cd = self.rng.uniform(5.0, 7.0)
-            boss = self.boss_ref
-            if boss and not boss.dead:
-                sx = self.px - math.cos(self.ang) * 1.2 - math.sin(self.ang) * 1.0
-                sy = self.py - math.sin(self.ang) * 1.2 + math.cos(self.ang) * 1.0
-                a = ang_of(boss.x - sx, boss.y - sy)
-                self.projectiles.append(Projectile(sx, sy, math.cos(a) * 4.5, math.sin(a) * 4.5,
-                                                   26, "stone", friendly=True, target=boss))
-                self.snd("projectile", 0.5)
-                if not self.flags.get("dio_thrown"):
-                    self.flags["dio_thrown"] = True
-                    self.toast("DIO hurls a stone of moral support!")
-
-    def _check_stairs(self):
-        gx, gy = self.player_cell()
-        ch = self.tile(gx, gy)
-        if self.fade_dir != 0:
-            return
-        if self._arrive_tile is not None:
-            if (gx, gy) == self._arrive_tile:
-                return
-            self._arrive_tile = None
-            if self.in_arena:
-                self._arena_warmed = True
-        if self.in_arena and ch == "P" and self.boss_dead.get(self.area) and self._arena_warmed:
-            self.exit_arena()
-            return
-        if ch == ">":
-            if self.in_arena:
-                if self.area == "omid" and self.boss_dead.get("omid"):
-                    self.goto_floor("cell", "<")
-                return
-            nxt = self.area_spec.get("down_to")
-            if nxt:
-                self.goto_floor(nxt, "<")
-        elif ch == "<":
-            if self.in_arena:
-                return
-            up = self.area_spec.get("up_to")
-            if up:
-                # arrive at '>' tile of the floor above (or fog front for castle)
-                if up == "castle" and self.area == "cell":
-                    self.goto_floor("castle", "F")
-                else:
-                    self.goto_floor(up, ">")
-
-    def _check_bloodstain(self):
-        bs = self.bloodstain
-        if not bs or self.in_arena or bs["floor"] != self.area:
-            return
-        if math.hypot(bs["x"] - self.px, bs["y"] - self.py) < 0.65:
-            self.souls += bs["souls"]
-            self.toast(f"Souls reclaimed: +{bs['souls']}")
-            self.snd("bonfire", 0.5)
-            self.bloodstain = None
-            self.save()
-
-    def _tick_particles(self, dt):
-        for p in self.particles:
-            p["t"] -= dt
-            p["x"] += p["vx"] * dt
-            p["y"] += p["vy"] * dt
-            p["vy"] += 260 * dt
-        self.particles = [p for p in self.particles if p["t"] > 0]
-        for f in self.floaters:
-            f["t"] -= dt
-            f["y"] -= 34 * dt
-        self.floaters = [f for f in self.floaters if f["t"] > 0]
-
-    # ---------- view computation for painter ----------
-    def corridor_view(self):
-        gx, gy = self.player_cell()
-        def rel(dc, dr):
-            # dc: forward steps, dr: right steps (cardinal)
-            ca = round(self.ang / (math.pi / 2)) % 4
-            fx, fy = CARDINALS[ca]
-            rx, ry = CARDINALS[(ca + 1) % 4]
-            return gx + fx * dc + rx * dr, gy + fy * dc + ry * dr
-        def classify(tx, ty):
-            ch = self.tile(tx, ty)
-            if ch == "#":
-                return "wall"
-            if ch == "W":
-                return "wall" if not self.flags.get("ward_open") else "open"
-            if ch in ("F", "G"):
-                if self.area == "castle" and not self.seals_broken():
-                    return "mist"
-                return "fog"
-            if ch in (">", "<"):
-                return "stairs"
-            return "open"
-        fx, fy = rel(1, 0)
-        f2x, f2y = rel(2, 0)
-        lx, ly = rel(0, -1)
-        rx_, ry_ = rel(0, 1)
-        front = classify(fx, fy)
-        return dict(
-            front=front,
-            front2=(front == "open" and classify(f2x, f2y) == "open"),
-            left=(not self.is_solid(lx, ly)),
-            right=(not self.is_solid(rx_, ry_)),
-        )
-
-    # ---------- rendering ----------
     def render(self, surf):
-        surf.fill((10, 10, 16))
         shake_x = shake_y = 0
         if self.shake_t > 0:
             m = self.shake_mag * (self.shake_t / 0.25)
             shake_x = self.rng.uniform(-m, m)
             shake_y = self.rng.uniform(-m, m)
         world = pygame.Surface((VW, VH))
-        if self.in_arena:
-            scene.draw_arena(world, self.area_spec["theme"], self.area_spec["backdrop"],
-                             self.time, seed=sum(ord(c) for c in self.area) % 97)
+        if self.mode == "title":
+            self._render_title(world)
         else:
-            scene.draw_corridor(world, self.area_spec["theme"], self.corridor_view(),
-                                self.time, seed=sum(ord(c) for c in self.area) % 97)
-        self._draw_props(world)
-        self._draw_entities(world)
-        self._draw_projectiles(world)
-        self._draw_smite_marks(world)
-        self._draw_viewmodel(world)
-        self._draw_particles(world)
+            self._render_world(world)
         surf.blit(world, (int(shake_x), int(shake_y)))
-        self._draw_hurt_flash(surf)
-        self._draw_hud(surf)
+        if self.mode == "win":
+            self._draw_win(surf)
+            return
+        if self.mode != "title":
+            self._draw_hurt(surf)
+            self._draw_hud(surf)
         if self.fade > 0:
             black = pygame.Surface((VW, VH))
             black.fill((0, 0, 0))
             black.set_alpha(int(255 * clamp(self.fade, 0, 1)))
             surf.blit(black, (0, 0))
 
-    def _draw_props(self, world):
-        # bonfires / chests / bloodstain in view (scaled by depth)
-        for gy in range(len(self.grid)):
-            for gx in range(len(self.grid[0])):
-                ch = self.grid[gy][gx]
-                if ch not in ("B", "C"):
-                    continue
-                sx, gyy, sc = self.project(gx + 0.5, gy + 0.5)
-                if sx is None or (not self.in_arena and sc < 95) or (self.in_arena and sc < 45):
-                    continue
-                tmp = pygame.Surface((240, 160), pygame.SRCALPHA)
-                if ch == "B":
-                    scene.draw_bonfire_prop(tmp, 120, 148, self.time, seed=gx * 3 + gy)
-                else:
-                    scene.draw_chest(tmp, 120, 148)
-                k = clamp(sc / 230, 0.35, 1.3)
-                img = art.scaled(tmp, k)
-                world.blit(img, (int(sx - img.get_width() / 2), int(gyy - img.get_height())))
-        # bloodstain glow
-        bs = self.bloodstain
-        if bs and not self.in_arena and bs["floor"] == self.area:
-            sx, gyy, sc = self.project(bs["x"], bs["y"])
-            if sx is not None and sc > 30:
-                g = scene.glow_sprite(90, (90, 230, 120))
-                world.blit(g, (int(sx - 45), int(gyy - 40)))
-                f = self.font(20, bold=True)
-                world.blit(f.render("souls", True, (150, 255, 180)), (int(sx - 22), int(gyy - 46)))
+    def _render_title(self, world):
+        cam = (self.time * 26) % 1200
+        A.draw_backdrop(world, "crypt", cam, self.time, seed=5)
+        # hero silhouette foreground
+        A.draw_floor(world, "crypt", cam, self.time, seed=5)
+        A.draw_character(world, "player", 1020, GROUND, 1, "idle", self.time, 0.5, scale=1.55)
+        dim = pygame.Surface((VW, VH), pygame.SRCALPHA)
+        dim.fill((4, 4, 10, 96))
+        world.blit(dim, (0, 0))
+        self._text(world, "THE LAST", VW // 2 - 120, 92, 86, (238, 222, 170), bold=True, center=True)
+        self._text(world, "TESTAMENT", VW // 2 - 120, 178, 86, (238, 222, 170), bold=True, center=True)
+        self._text(world, "Omid Dana stole the book that binds heaven. Go take it back.",
+                   VW // 2 - 120, 282, 23, (205, 195, 180), center=True)
+        if self.has_save:
+            self._text(world, "ENTER — continue the pilgrimage", VW // 2 - 120, 336, 29, (255, 205, 110), bold=True, center=True)
+            self._text(world, "BACKSPACE — begin anew (old soul erased)", VW // 2 - 120, 374, 20, (190, 180, 170), center=True)
+        else:
+            self._text(world, "ENTER — begin the pilgrimage", VW // 2 - 120, 344, 31, (255, 205, 110), bold=True, center=True)
+        ctrl = [
+            "A D — move      W / SPACE — jump      J / CLICK — strike",
+            "K / RIGHT-CLICK — heavy      hold L — guard      SHIFT — roll",
+            "R — estus      E — interact      1·2·3 at bonfires — grow stronger",
+        ]
+        yy = 438
+        for line in ctrl:
+            self._text(world, line, VW // 2 - 120, yy, 20, (185, 185, 192), center=True)
+            yy += 28
+        self._text(world, "death is only a delay. your souls lie where you fell.",
+                   VW // 2 - 120, VH - 36, 19, (150, 140, 130), center=True)
 
-    def _draw_entities(self, world):
-        # NPCs (static)
-        for (nk, nx, ny) in self.npcs:
-            sx, gyy, sc = self.project(nx, ny)
-            if sx is None:
-                continue
-            skey = "prince" if nk == "reza" else nk
-            spr = self.lib[skey].get("idle") or self.lib[skey]["idle"]
-            self._blit_entity(world, spr, sx, gyy, sc, bob=math.sin(self.time * 1.7 + nx) * 1.5)
-        ents = [e for e in self.enemies if not e.dead]
-        def depth_of(e):
-            return (e.x - self.px) * math.cos(self.ang) + (e.y - self.py) * math.sin(self.ang)
-        ents.sort(key=depth_of, reverse=True)
-        for e in ents:
-            self._draw_enemy(world, e)
-        # corpses fading
+    def _render_world(self, world):
+        spec = self.spec
+        cam = self.cam_x
+        A.draw_backdrop(world, spec["theme"], cam, self.time, seed=spec.get("seed", 0))
+        if self.in_arena:
+            cx = spec["boss_x"] - cam
+            if -300 < cx < VW + 300:
+                A.draw_centerpiece(world, spec["centerpiece"], cx, GROUND, self.time, seed=spec.get("seed", 0))
+        A.draw_floor(world, spec["theme"], cam, self.time, seed=spec.get("seed", 0),
+                     level_w=spec["length"])
+        self._draw_props(world)
+        # entities: npcs, enemies, then player
+        for (nk, nx) in self.npcs:
+            sx = nx - cam
+            if -160 < sx < VW + 160:
+                A.draw_character(world, nk, sx, GROUND, 1, "idle", self.time + nx * 0.01, 0.5,
+                                 scale=1.15)
         for e in self.enemies:
-            if e.dead and e.death_t < 0.9:
-                sx, gyy, sc = self.project(e.x, e.y)
-                if sx is None:
-                    continue
-                spr = self.lib[e.boss_kind or e.kind]["idle"]
-                img = art.scaled(spr, sc / spr.get_height() * (e.boss_kind and 1.5 or 1.0))
-                img = pygame.transform.rotate(img, 65 * (e.death_t / 0.9))
-                alpha = int(255 * (1 - e.death_t / 0.9))
-                img.set_alpha(alpha)
-                world.blit(img, (int(sx - img.get_width() // 2), int(gyy - img.get_height() // 2)))
+            self._draw_enemy(world, e)
+        self._draw_player(world)
+        self._draw_projectiles(world)
+        self._draw_smites(world)
+        self._draw_fx(world)
 
-    def _blit_entity(self, world, spr, sx, ground_y, scale, bob=0):
-        img = art.scaled(spr, scale / spr.get_height())
-        # shadow
-        sh_w = int(img.get_width() * 0.66)
-        pygame.draw.ellipse(world, (8, 8, 12), (int(sx - sh_w / 2), int(ground_y - 5), sh_w, 12))
-        world.blit(img, (int(sx - img.get_width() / 2), int(ground_y - img.get_height() + bob)))
+    def _draw_props(self, world):
+        spec = self.spec
+        cam = self.cam_x
+
+        def vis(x):
+            sx = x - cam
+            return sx if -260 < sx < VW + 260 else None
+
+        if not self.in_arena:
+            if spec.get("bonfire_x"):
+                sx = vis(spec["bonfire_x"])
+                if sx is not None:
+                    A.draw_bonfire_prop(world, sx, GROUND, self.time, seed=spec["bonfire_x"])
+            for dg in spec.get("doors", []):
+                sx = vis(dg["x"])
+                if sx is not None:
+                    # ward shimmer if locked ward door
+                    A.draw_doorway(world, sx, GROUND)
+                    if dg.get("ward") and not self.flags.get("ward_open"):
+                        tmp = pygame.Surface((90, 240), pygame.SRCALPHA)
+                        for i in range(240):
+                            a = int(90 * math.sin(math.pi * i / 240) + 24 * math.sin(self.time * 3 + i * 0.3))
+                            pygame.draw.line(tmp, (110, 190, 225, max(20, a)), (i % 90, i), (45, i))
+                        world.blit(tmp, (int(sx - 45), int(GROUND - 240)))
+                        A.draw_glow(world, sx, GROUND - 120, 200, (110, 190, 225), alpha=110)
+            for fg in spec.get("fogs", []):
+                sx = vis(fg["x"])
+                if sx is not None:
+                    locked = fg.get("sealed") and not self.seals_broken()
+                    A.draw_fog_gate(world, sx, GROUND, self.time, seed=fg["x"], locked=locked)
+            for (cx, kind, amt) in spec.get("chests", []):
+                sx = vis(cx)
+                if sx is not None:
+                    opened = (self.level_id, cx) in self.chests_opened
+                    A.draw_chest(world, sx, GROUND, opened=opened)
+        else:
+            # exit fog + chest + omid door
+            sx = vis(spec["entry_x"] - 110)
+            if sx is not None:
+                A.draw_fog_gate(world, sx, GROUND, self.time, seed=3, locked=False)
+            cx, kind, amt = spec["chest"]
+            sx = vis(cx)
+            if sx is not None:
+                A.draw_chest(world, sx, GROUND, opened=(self.level_id, cx) in self.chests_opened)
+            if self.level_id == "omid":
+                sx = vis(spec["length"] - 170)
+                if sx is not None:
+                    A.draw_doorway(world, sx, GROUND)
+                    if not self.boss_dead.get("omid"):
+                        A.draw_glow(world, sx, GROUND - 100, 150, (255, 110, 80), alpha=70)
+        # bloodstain
+        bs = self.bloodstain
+        if bs and not self.in_arena and bs["level"] == self.level_id:
+            sx = vis(bs["x"])
+            if sx is not None:
+                A.draw_glow(world, sx, GROUND - 14, 150, (90, 230, 120), alpha=170)
+                A.draw_glow(world, sx, GROUND - 34 + math.sin(self.time * 3) * 6, 70, (150, 255, 180), alpha=170)
 
     def _draw_enemy(self, world, e):
-        sx, gyy, sc = self.project(e.x, e.y)
-        if sx is None:
+        sx = e.x - self.cam_x
+        if sx < -320 or sx > VW + 320:
             return
-        if not self.in_arena and sc < 100:
-            return
-        kind = e.boss_kind or e.kind
-        frames = self.lib[kind]
-        if e.state == "windup":
-            fr = "windup"
-        elif e.state == "strike":
-            fr = "attack"
-        elif e.state == "cast":
-            fr = "cast" if "cast" in frames else "windup"
-        elif e.state == "chase":
-            fr = "run1" if (e.run_t * 6) % 2 < 1 else "run2"
-            if fr not in frames:
-                fr = "idle"
+        st = e.state
+        if e.hurt_t > 0 and st not in ("dead",):
+            dst, dt_, dur = "hurt", 0.22 - e.hurt_t, 0.22
+        elif st == "chase":
+            dst, dt_, dur = "walk", e.anim_t, 0.5
+        elif st == "intro":
+            dst, dt_, dur = "idle", self.time, 0.5
+        elif st == "windup":
+            dst, dt_, dur = "windup", e.t, e.windup
+        elif st == "strike":
+            dst, dt_, dur = "strike", e.t, e.strike_dur
+        elif st == "cast":
+            dst, dt_, dur = "cast", e.t, 0.8
+        elif st == "recover":
+            dst, dt_, dur = "recover", e.t, e.recover_dur
+        elif st == "stagger":
+            dst, dt_, dur = "stagger", e.t, 1.6
+        elif st == "dead":
+            dst, dt_, dur = "dead", e.death_t, 0.55
         else:
-            fr = "idle"
-        spr = frames.get(fr) or frames["idle"]
-        if e.flash_t > 0:
-            spr = art.flash_of(spr)
-        height = sc * (1.55 if e.boss_kind else 1.0)
-        img = art.scaled(spr, height / spr.get_height())
-        # shadow
-        sh_w = int(img.get_width() * 0.62)
-        pygame.draw.ellipse(world, (8, 8, 12), (int(sx - sh_w / 2), int(gyy - 5), sh_w, 12))
-        bob = abs(math.sin(e.run_t * 9)) * 3 if e.state == "chase" else 0
-        ex = int(sx - img.get_width() / 2)
-        ey = int(gyy - img.get_height() + bob * 0)
-        if e.state == "stagger":
-            img2 = pygame.transform.rotate(img, 14)
-            world.blit(img2, (ex, ey))
-        else:
-            world.blit(img, (ex, ey))
-        if e.boss_kind == "buddha" and e.state == "cast":
-            g = scene.glow_sprite(130, (246, 204, 120))
-            world.blit(g, (int(sx - 65), int(gyy - height * 0.62)))
-        # weapon
-        if e.weapon and e.weapon in self.lib["weapons"]:
-            self._draw_enemy_weapon(world, e, sx, gyy, height, img.get_width())
-        if e.boss_kind == "jesus":
-            halo = self.lib.get("halo")
-            if halo:
-                hk = clamp(height * 0.44 / max(1, halo.get_width()), 0.2, 3.5)
-                himg = art.scaled(halo, hk)
-                hy = int(gyy - height - himg.get_height() * 1.5 + math.sin(self.time * 2.2) * 3)
-                world.blit(himg, (int(sx - himg.get_width() / 2), hy))
-        # smite telegraph charge glow for jesus cast
-        if e.boss_kind == "jesus" and e.state == "cast":
-            g = scene.glow_sprite(120, (255, 215, 110))
-            world.blit(g, (int(sx - 60), int(gyy - height * 0.95)))
-        if e.boss_kind == "omid" and e.enraged:
-            g = scene.glow_sprite(150, (255, 70, 50))
-            world.blit(g, (int(sx - 75), int(gyy - height * 0.62)))
-        # hp bar when aggro & damaged
-        if e.aggro and e.hp < e.maxhp and not e.boss_kind:
-            bw = int(clamp(img.get_width() * 0.8, 40, 150))
+            dst, dt_, dur = "idle", self.time + e.anim_t, 0.5
+        # knight guard pose when player closes in front
+        if e.shield and st in ("idle", "chase") and self.mode == "play":
+            if abs(self.px - e.x) < 230 and sign(self.px - e.x) == e.facing:
+                dst, dt_, dur = "block", self.time, 0.5
+        scale = SCALES.get(e.kind, 1.18)
+        alpha = 255
+        if e.dead:
+            alpha = int(255 * clamp(1 - max(0.0, e.death_t - 0.45) / 0.65, 0, 1))
+        cast_glow = st == "cast" or e.boss_kind in ("jesus", "buddha", "bach")
+        A.draw_character(world, e.kind, sx, e.y, e.facing, dst, dt_, dur,
+                         scale=scale, flash=e.flash_t > 0, alpha=alpha,
+                         cast_glow=cast_glow)
+        # enrage aura
+        if e.boss_kind == "omid" and e.enraged and not e.dead:
+            A.draw_glow(world, sx, e.y - 90, 300, (255, 70, 50), alpha=100)
+        # hp bar
+        if e.aggro and not e.dead and e.hp < e.maxhp and not e.boss_kind:
+            bw = 74
             frac = clamp(e.hp / e.maxhp, 0, 1)
-            bx = int(sx - bw / 2)
-            by = int(gyy - height - 16)
-            pygame.draw.rect(world, (20, 14, 16), (bx - 1, by - 1, bw + 2, 9))
-            pygame.draw.rect(world, (170, 30, 36), (bx, by, int(bw * frac), 7))
-        # lock-on marker
-        if self.lock_target is e and self.mode == "play":
-            pulse = int(6 + 2 * math.sin(self.time * 8))
-            mx, my = int(sx), int(gyy - height - 26)
-            pygame.draw.polygon(world, (240, 200, 80),
-                                [(mx, my - pulse), (mx + pulse, my), (mx, my + pulse), (mx - pulse, my)], 2)
+            bx, by = int(sx - bw / 2), int(e.y - A.KINDS[e.kind]["h"] * scale - 18)
+            pygame.draw.rect(world, (14, 12, 16), (bx - 1, by - 1, bw + 2, 9))
+            pygame.draw.rect(world, (186, 40, 44), (bx, by, int(bw * frac), 7))
 
-    def _draw_staff(self, world, e, sx, ground_y, height, wdt):
-        """Staff sprites are vertical (grip at bottom-center, orb/cross at top).
-        Drawn upright at the enemy's right hand, tilting with state."""
-        wpn = self.lib["weapons"][e.weapon]
-        # scale by height but clamp total width so chunky pixel shafts stay slim
-        k = min(height * 0.66 / max(1, wpn.get_height()),
-                height * 0.20 / max(1, wpn.get_width()))
-        img = art.scaled(wpn, k)
-        gx = sx + wdt * 0.41
-        gy = ground_y - height * 0.50
-        if e.state == "windup":
-            tilt = -18
-        elif e.state == "strike":
-            pp = clamp(e.t / max(0.01, e.strike_t), 0, 1)
-            tilt = -18 + pp * 58
-        elif e.state == "cast":
-            tilt = -8 + math.sin(self.time * 6) * 4
-        elif e.state == "chase":
-            tilt = 8 + math.sin(e.run_t * 9) * 5
-        else:
-            tilt = 5
-        a = math.radians(tilt)
-        rot = pygame.transform.rotate(img, -tilt)
-        ox, oy = 0, img.get_height() * 0.42  # grip offset from center (bottom-ish)
-        rx = ox * math.cos(a) - oy * math.sin(a)
-        ry = ox * math.sin(a) + oy * math.cos(a)
-        world.blit(rot, (int(gx - rot.get_width() / 2 - rx), int(gy - rot.get_height() / 2 - ry)))
-        if e.state == "cast":
-            tipx = gx + math.sin(a) * img.get_height() * 0.55
-            tipy = gy - math.cos(a) * img.get_height() * 0.55
-            col = (170, 120, 255) if e.weapon == "orb_staff" else (255, 215, 110)
-            g = scene.glow_sprite(90, col)
-            world.blit(g, (int(tipx - 45), int(tipy - 45)))
-
-    def _draw_enemy_weapon(self, world, e, sx, ground_y, height, wdt):
-        if e.weapon in ("cross_staff", "orb_staff"):
-            self._draw_staff(world, e, sx, ground_y, height, wdt)
-            return
-        wpn = self.lib["weapons"][e.weapon]
-        # scale weapon by LENGTH (sprites are long & horizontal)
-        frac = {"greatsword": 0.95, "axe": 0.62, "cross_staff": 0.8, "orb_staff": 0.72}.get(e.weapon, 0.66)
-        target_len = height * frac
-        img = art.scaled(wpn, target_len / max(1, wpn.get_width()))
-        # grip at enemy right shoulder
-        gx = sx + wdt * 0.30
-        gy = ground_y - height * 0.62
-        if e.state == "windup":
-            ang = -128
-        elif e.state == "strike":
-            p = clamp(e.t / max(0.01, e.strike_t), 0, 1)
-            ang = -128 + p * 175
-        elif e.state == "cast":
-            ang = -95
-        elif e.state == "chase":
-            ang = 55 + math.sin(e.run_t * 9) * 10
-        else:
-            ang = 68
-        if e.cast or e.state == "cast":
-            ang = -100 + math.sin(self.time * 3) * 6
-        rot = pygame.transform.rotate(img, -ang)
-        # weapon sprite pointing right; grip at ~30% from its left edge
-        a = math.radians(ang)
-        vx, vy = -img.get_width() / 2 + img.get_width() * 0.30, 0
-        rx = vx * math.cos(a) - vy * math.sin(a)
-        ry = vx * math.sin(a) + vy * math.cos(a)
-        world.blit(rot, (int(gx - rot.get_width() / 2 - rx), int(gy - rot.get_height() / 2 - ry)))
-        if e.state == "cast":
-            tipx = gx + math.cos(a) * img.get_width() * 0.72
-            tipy = gy + math.sin(a) * img.get_width() * 0.72
-            g = scene.glow_sprite(70, (170, 120, 255) if e.kind == "cultist" else (255, 215, 110))
-            world.blit(g, (int(tipx - 35), int(tipy - 35)))
-
-    def _draw_projectiles(self, world):
-        cols = {"orb": (170, 120, 255), "note": (240, 220, 150), "wave": (120, 200, 160),
-                "knife": (220, 220, 230), "stone": (170, 160, 140)}
-        sizes = {"orb": 46, "note": 30, "wave": 64, "knife": 24, "stone": 30}
-        for p in self.projectiles:
-            sx, gyy, sc = self.project(p.x, p.y)
-            if sx is None:
-                continue
-            col = cols.get(p.kind, (255, 255, 255))
-            sz = sizes.get(p.kind, 34)
-            # scale glow a bit with depth
-            s2 = int(sz * clamp(sc / 220, 0.5, 1.6))
-            g = scene.glow_sprite(s2, col)
-            cy = gyy - sc * 0.55
-            world.blit(g, (int(sx - s2 / 2), int(cy - s2 / 2)))
-            pygame.draw.circle(world, col, (int(sx), int(cy)), max(2, s2 // 7))
-
-    def _draw_smite_marks(self, world):
-        for m in self.smite_marks:
-            sx, gyy, sc = self.project(m["x"], m["y"])
-            if sx is None:
-                continue
-            frac = clamp(1 - m["t"] / 0.95, 0, 1)
-            pygame.draw.ellipse(world, (255, 210, 90), (int(sx - 30 * (0.4 + frac)), int(gyy - 8), int(60 * (0.4 + frac)), 12), 2)
-            h = int(sc * 3.2 * frac) + 60
-            tmp = pygame.Surface((26, h), pygame.SRCALPHA)
-            for i in range(h):
-                a = int(120 * (1 - i / h) * frac)
-                pygame.draw.line(tmp, (255, 224, 130, a), (13, i), (13, i))
-            world.blit(tmp, (int(sx - 13), int(gyy - h)))
-            f = self.font(22, bold=True)
-            world.blit(f.render("!", True, (255, 80, 60)), (int(sx - 4), int(gyy - h - 24)))
-
-    def _draw_viewmodel(self, world):
-        # base pose
-        grip_x, grip_y = 700, 436
-        ang = -52.0
-        bob = math.sin(self.time * 2.1) * 3
-        grip_y += bob
-        blocking = self.held_block and self.mode == "play" and self.sub == "explore"
-        drinking = self.drink_t > 0
-        if blocking and not self.atk:
-            ang = -84
-            grip_x, grip_y = 672, 428
-        if drinking:
-            ang = 18
-            grip_x, grip_y = 768, 478 + bob
+    def _player_draw_state(self):
         if self.roll_t > 0:
-            grip_y += 26 * (self.roll_t / 0.34)
-            ang += 24
+            return "roll", 0.38 - self.roll_t, 0.38
+        if self.stagger_t > 0:
+            return "stagger", 0.9 - self.stagger_t, 1.6
+        if self.drink_t > 0:
+            return "drink", 1.05 - self.drink_t, 1.05
         if self.atk:
             a = self.atk
-            p = a["t"] / a["dur"]
-            if a["kind"] == "light":
-                if p < 0.35:
-                    q = p / 0.35
-                    ang = -52 - 58 * q
-                    grip_x += -14 * q
-                    grip_y -= 16 * q
-                else:
-                    q = (p - 0.35) / 0.65
-                    ang = -110 + q * 150
-                    grip_x += -14 + q * 10
-                    grip_y += -16 + q * 30
+            heavy = a["kind"] == "heavy"
+            wind = a["dur"] * (0.42 if heavy else 0.35)
+            strike_end = wind + a["dur"] * 0.28
+            if a["t"] < wind:
+                return "windup", a["t"], wind
+            if a["t"] < strike_end:
+                return "strike", a["t"] - wind, a["dur"] * 0.28
+            return "recover", a["t"] - strike_end, a["dur"] * 0.3
+        if self._blocking():
+            return "block", self.time, 0.5
+        if not self.on_ground:
+            return "jump", self.time, 0.5
+        if abs(self.pvx) > 12:
+            return "run", self.run_phase, 0.5
+        return "idle", self.time, 0.5
+
+    def _draw_player(self, world):
+        if self.mode == "dead":
+            return
+        sx = self.px - self.cam_x
+        st, t, dur = self._player_draw_state()
+        A.draw_character(world, "player", sx, self.py, self.facing, st, t, dur,
+                         scale=SCALES["player"], flash=self.hurt_t > 0.12)
+
+    def _draw_projectiles(self, world):
+        cols = {"orb": (180, 120, 255), "note": (240, 222, 150), "wave": (126, 204, 166),
+                "knife": (225, 225, 235), "stone": (176, 164, 140)}
+        for p in self.projectiles:
+            sx = p.x - self.cam_x
+            if sx < -80 or sx > VW + 80:
+                continue
+            col = cols.get(p.kind, (255, 255, 255))
+            if p.kind == "stone":
+                A.circle(world, sx, p.y, 9, col)
+                A.circle(world, sx - 3, p.y - 3, 4, (210, 200, 180))
+            elif p.kind == "knife":
+                ang = math.atan2(p.vy, p.vx)
+                tip = (sx + math.cos(ang) * 16, p.y + math.sin(ang) * 16)
+                tail = (sx - math.cos(ang) * 12, p.y - math.sin(ang) * 12)
+                A.seg_line(world, tail, tip, 4, col)
             else:
-                if p < 0.45:
-                    q = p / 0.45
-                    ang = -52 - 105 * q
-                    grip_x += 26 * q
-                    grip_y -= 26 * q
-                else:
-                    q = (p - 0.45) / 0.55
-                    ang = -157 + q * 215
-                    grip_x += 26 - q * 34
-                    grip_y += -26 + q * 62
-        blade = self.lib["blade"]
-        bs = art.scaled(blade, 1.35)
-        a_rad = math.radians(ang)
-        rot = pygame.transform.rotate(bs, -ang)
-        vx, vy = -bs.get_width() / 2, 0
-        rx = vx * math.cos(a_rad) - vy * math.sin(a_rad)
-        ry = vx * math.sin(a_rad) + vy * math.cos(a_rad)
-        world.blit(rot, (int(grip_x - rot.get_width() / 2 - rx), int(grip_y - rot.get_height() / 2 - ry)))
-        # drink flask overlay
-        if drinking:
-            fl = self.lib["flask_big"]
-            lift = int(120 * clamp(1 - self.drink_t / 1.05, 0, 1)) if self.drink_t > 0.55 else int(120 * clamp(self.drink_t / 0.5, 0, 1))
-            ang2 = 90 + (lift - 60) * 0.5
-            rot2 = pygame.transform.rotate(fl, -(-20))
-            world.blit(rot2, (392, 470 - lift))
-        # gauntlet over hilt
-        g = self.lib["gauntlet"]
-        ggx, ggy = self.lib["gauntlet_grip"]
-        world.blit(g, (int(grip_x - ggx), int(grip_y - ggy)))
-        # shield when blocking
-        if blocking and not drinking:
-            sh = self.lib["shield"]
-            world.blit(sh, (30, 300))
-            bf = self.font(22, bold=True)
-            world.blit(bf.render("GUARD", True, (220, 200, 150)), (52, 282))
+                A.draw_glow(world, sx, p.y, 74, col, alpha=170)
+                A.circle(world, sx, p.y, 9, col)
+                A.circle(world, sx - 3, p.y - 3, 4, (255, 255, 255))
 
-    def _draw_particles(self, world):
+    def _draw_smites(self, world):
+        for m in self.smite_marks:
+            sx = m["x"] - self.cam_x
+            if sx < -120 or sx > VW + 120:
+                continue
+            frac = clamp(1 - m["t"] / 0.95, 0, 1)
+            # converging ring
+            r = 66 * (1 - frac) + 14
+            pygame.draw.ellipse(world, (255, 210, 90), (int(sx - r), int(GROUND - 12), int(r * 2), 16), 3)
+            # light column growing
+            hgt = int(120 + 340 * frac)
+            tmp = pygame.Surface((56, hgt), pygame.SRCALPHA)
+            for i in range(hgt):
+                a = int(165 * (1 - i / hgt) * frac)
+                pygame.draw.line(tmp, (255, 224, 130, a), (28, i), (28, i))
+                pygame.draw.line(tmp, (255, 224, 130, int(a * 0.6)), (17, i), (17, i))
+                pygame.draw.line(tmp, (255, 224, 130, int(a * 0.6)), (39, i), (39, i))
+            world.blit(tmp, (int(sx - 28), int(GROUND - hgt)))
+            f = self.font(26, bold=True)
+            img = f.render("!", True, (255, 90, 60))
+            world.blit(img, (int(sx - img.get_width() / 2), int(GROUND - hgt - 34)))
+
+    def _draw_fx(self, world):
         for p in self.particles:
-            pygame.draw.circle(world, p["col"], (int(p["x"]), int(p["y"])), max(1, p["size"]))
+            sx = p["x"] - self.cam_x
+            if sx < -30 or sx > VW + 30:
+                continue
+            a = clamp(p["t"] / 0.4, 0, 1)
+            col = p["col"]
+            if a < 1:
+                col = tuple(int(c * a) for c in col[:3])
+            A.circle(world, sx, p["y"], max(1, p["size"]), col)
         for f in self.floaters:
-            font = self.font(26, bold=True)
+            sx = f["x"] - self.cam_x
+            if sx < -120 or sx > VW + 120:
+                continue
+            font = self.font(f["size"], bold=True)
             img = font.render(f["text"], True, f["col"])
-            world.blit(img, (int(f["x"] - img.get_width() / 2), int(f["y"])))
+            sh = font.render(f["text"], True, (10, 8, 10))
+            world.blit(sh, (int(sx - img.get_width() / 2 + 2), int(f["y"] + 2)))
+            world.blit(img, (int(sx - img.get_width() / 2), int(f["y"])))
 
-    def _draw_hurt_flash(self, surf):
+    def _draw_hurt(self, surf):
         if self.hurt_t > 0:
-            a = int(120 * clamp(self.hurt_t / 0.35, 0, 1))
-            knock = pygame.Surface((VW, VH), pygame.SRCALPHA)
-            w = 60
+            a = int(110 * clamp(self.hurt_t / 0.35, 0, 1))
+            tmp = pygame.Surface((320, 180), pygame.SRCALPHA)
+            w = 26
             for i in range(w):
                 alpha = int(a * (1 - i / w))
-                c = (180, 20, 20, alpha)
-                pygame.draw.line(knock, c, (i, 0), (i, VH))
-                pygame.draw.line(knock, c, (VW - 1 - i, 0), (VW - 1 - i, VH))
-                pygame.draw.line(knock, c, (0, i), (VW, i))
-                pygame.draw.line(knock, c, (0, VH - 1 - i), (VW, VH - 1 - i))
-            surf.blit(knock, (0, 0))
+                c = (185, 22, 22, alpha)
+                pygame.draw.line(tmp, c, (i, 0), (i, 180))
+                pygame.draw.line(tmp, c, (319 - i, 0), (319 - i, 180))
+                pygame.draw.line(tmp, c, (0, i), (320, i))
+                pygame.draw.line(tmp, c, (0, 179 - i), (320, 179 - i))
+            surf.blit(pygame.transform.smoothscale(tmp, (VW, VH)), (0, 0))
+        surf.blit(self.vignette(), (0, 0))
 
-    def _bar(self, surf, x, y, w, h, frac, col, ghost=0.0):
-        pygame.draw.rect(surf, (12, 10, 14), (x - 2, y - 2, w + 4, h + 4))
-        pygame.draw.rect(surf, (40, 34, 38), (x, y, w, h))
-        if ghost > frac:
-            pygame.draw.rect(surf, (230, 210, 180), (x, y, int(w * clamp(ghost, 0, 1)), h))
-        pygame.draw.rect(surf, col, (x, y, int(w * clamp(frac, 0, 1)), h))
-
+    # ---------- HUD ----------
     def _text(self, surf, txt, x, y, size, col, bold=False, center=False, shadow=True):
         f = self.font(size, bold)
         img = f.render(txt, True, col)
         if center:
             x -= img.get_width() // 2
         if shadow:
-            sh = f.render(txt, True, (0, 0, 0))
-            surf.blit(sh, (x + 2, y + 2))
+            surf.blit(f.render(txt, True, (0, 0, 0)), (x + 2, y + 2))
         surf.blit(img, (x, y))
         return img.get_height()
 
+    def _bar(self, surf, x, y, w, h, frac, col, ghost=0.0):
+        pygame.draw.rect(surf, (12, 10, 14), (x - 2, y - 2, w + 4, h + 4), border_radius=3)
+        pygame.draw.rect(surf, (42, 36, 40), (x, y, w, h), border_radius=3)
+        if ghost > frac:
+            pygame.draw.rect(surf, (232, 214, 182), (x, y, int(w * clamp(ghost, 0, 1)), h), border_radius=3)
+        pygame.draw.rect(surf, col, (x, y, int(w * clamp(frac, 0, 1)), h), border_radius=3)
+
     def _draw_hud(self, surf):
-        if self.mode == "title":
-            self._draw_title(surf)
-            return
-        if self.mode == "win":
-            self._draw_win(surf)
-            return
-        # HP / stamina
+        # HP + stamina
         hp_frac = self.hp / self.hp_max()
-        self._bar(surf, 26, 22, 350, 17, hp_frac, (178, 34, 40))
+        ghost = getattr(self, "_hp_ghost", hp_frac)
+        if ghost > hp_frac:
+            ghost = max(hp_frac, ghost - 0.004)
+        else:
+            ghost = hp_frac
+        self._hp_ghost = ghost
+        self._bar(surf, 26, 24, 360, 18, hp_frac, (184, 36, 42), ghost=ghost)
         st_frac = self.stam / self.stam_max()
-        st_col = (90, 176, 84) if self.stam > 22 else (220, 160, 60)
-        self._bar(surf, 26, 45, 300, 10, st_frac, st_col)
-        hp_font = self.font(17, bold=True)
-        surf.blit(hp_font.render(f"{int(self.hp)}", True, (255, 230, 210)), (384, 22))
+        st_col = (92, 178, 86) if self.stam > 22 else (226, 164, 62)
+        self._bar(surf, 26, 48, 310, 11, st_frac, st_col)
+        self._text(surf, f"{int(self.hp)}", 396, 24, 19, (255, 232, 210), bold=True)
         # objective
         dawn = "BROKEN" if self.boss_dead.get("jesus") else "INTACT"
         fugue = "BROKEN" if self.boss_dead.get("bach") else "INTACT"
         of = self.font(17, bold=True)
         for i, line in enumerate((f"SEAL OF DAWN — {dawn}", f"SEAL OF THE FUGUE — {fugue}")):
             w = of.size(line)[0]
-            surf.blit(of.render(line, True, (220, 200, 150)), (VW - 26 - w, 18 + i * 24))
-        # estus flask bottom-left
-        fl = self.lib["flask"]
-        surf.blit(fl, (30, VH - 92))
+            surf.blit(of.render(line, True, (224, 204, 154)), (VW - 26 - w, 18 + i * 24))
+        # estus
+        A.flask(surf, 58, VH - 84, 44)
         for i in range(self.estus_max):
-            col = (244, 150, 40) if i < self.estus else (70, 60, 52)
-            pygame.draw.circle(surf, col, (44 + i * 20, VH - 34), 6)
-            pygame.draw.circle(surf, (240, 220, 180), (42 + i * 20, VH - 36), 2)
-        # souls bottom-right
+            col = (246, 152, 42) if i < self.estus else (74, 64, 56)
+            A.circle(surf, 44 + i * 21, VH - 36, 6, col)
+            A.circle(surf, 42 + i * 21, VH - 38, 2, (250, 226, 182))
+        # souls
         sf = self.font(30, bold=True)
         s_txt = f"{self.souls}"
-        surf.blit(sf.render(s_txt, True, (232, 196, 96)), (VW - 40 - sf.size(s_txt)[0], VH - 64))
-        # command hints (bottom strip, like the reference image)
-        hints = [("ATTACK", "attack" in self.pressed_now()),
-                 ("DEFENSE", "block" in self.held),
-                 ("ROLL", "roll" in self.pressed_now()),
-                 ("ESTUS", "estus" in self.pressed_now())]
-        bx = VW - 430
+        w = sf.size(s_txt)[0]
+        # diamond icon
+        cx, cy = VW - 60 - w, VH - 54
+        pygame.draw.polygon(surf, (232, 196, 96), [(cx, cy - 9), (cx + 8, cy), (cx, cy + 9), (cx - 8, cy)])
+        surf.blit(sf.render(s_txt, True, (232, 196, 96)), (VW - 42 - w, VH - 70))
+        # command hints (bottom strip, as in the reference)
+        hints = [("ATTACK", "attack" in self._pressed or self.atk is not None),
+                 ("DEFENSE", self._blocking()),
+                 ("ROLL", self.roll_t > 0),
+                 ("ESTUS", self.drink_t > 0)]
+        bx = VW - 448
         for label, active in hints:
-            col_bg = (116, 96, 52) if active else (44, 40, 48)
-            pygame.draw.rect(surf, col_bg, (bx, VH - 30, 100, 22), border_radius=4)
-            self._text(surf, label, bx + 50, VH - 27, 15, (240, 230, 200), bold=True, center=True, shadow=False)
-            bx += 108
+            col_bg = (122, 98, 54) if active else (46, 42, 50)
+            pygame.draw.rect(surf, col_bg, (bx, VH - 34, 104, 24), border_radius=5)
+            self._text(surf, label, bx + 52, VH - 31, 16, (242, 232, 204), bold=True, center=True, shadow=False)
+            bx += 112
         # boss bar
         if self.boss_ref and not self.boss_ref.dead and self.boss_ref.aggro:
             b = self.boss_ref
-            name = floors.ARENAS[b.boss_kind]["name"]
-            self._text(surf, name, VW // 2, VH - 108, 24, (240, 220, 170), bold=True, center=True)
-            self._bar(surf, VW // 2 - 320, VH - 76, 640, 14, b.hp / b.maxhp, (178, 34, 40))
+            name = levels.ARENAS[b.boss_kind]["name"]
+            self._text(surf, name, VW // 2, VH - 112, 25, (242, 222, 172), bold=True, center=True)
+            self._bar(surf, VW // 2 - 330, VH - 80, 660, 15, b.hp / b.maxhp, (184, 36, 42))
         # interact prompt
         if self.sub == "explore" and self.mode == "play":
             t = self.interact_target()
             if t:
-                labels = {"npc": f"[E]  Talk — {NPC_NAMES.get(t[3], '')}",
-                          "bonfire": "[E]  Rest at bonfire",
-                          "chest": "[E]  Open chest",
-                          "fog": "[E]  Traverse the fog gate",
-                          "ward": "[E]  Read the ward"}
-                lab = labels.get(t[0], "")
+                _, kind, data = t
+                if kind == "npc":
+                    lab = "[E]  Prince Reza" if data == "reza" else f"[E]  Talk — {data.upper()}"
+                elif kind == "bonfire":
+                    lab = "[E]  Rest at bonfire"
+                elif kind == "chest":
+                    lab = "[E]  Open chest"
+                elif kind == "fog":
+                    lab = "[E]  Traverse the fog gate"
+                elif kind == "door":
+                    lab = f"[E]  {data['label']}"
+                elif kind == "exit":
+                    lab = "[E]  Leave the fog"
+                elif kind == "omid_door":
+                    lab = "[E]  Descend beyond the throne"
+                else:
+                    lab = ""
                 if lab:
                     fnt = self.font(22, bold=True)
-                    img = fnt.render(lab, True, (245, 230, 190))
+                    img = fnt.render(lab, True, (247, 232, 192))
                     x = VW // 2 - img.get_width() // 2
-                    pygame.draw.rect(surf, (16, 14, 20, 190), (x - 14, VH - 168, img.get_width() + 28, 34), border_radius=6)
-                    surf.blit(img, (x, VH - 162))
-            # controls hint bottom-left small
-            self._text(surf, "WASD move · LMB/J attack · RMB/K heavy · SHIFT guard · SPACE roll · R estus · E interact",
-                       24, VH - 22, 14, (150, 146, 150))
-        # dialogue
+                    pygame.draw.rect(surf, (16, 14, 20), (x - 14, VH - 176, img.get_width() + 28, 36), border_radius=7)
+                    pygame.draw.rect(surf, (120, 100, 58), (x - 14, VH - 176, img.get_width() + 28, 36), 1, border_radius=7)
+                    surf.blit(img, (x, VH - 169))
+            self._text(surf, "A D move · W/SPACE jump · J/click strike · K/right-click heavy · hold L guard · SHIFT roll · R estus · E interact",
+                       24, VH - 26, 15, (152, 148, 152))
         if self.sub == "dialogue" and self.dialog:
             self._draw_dialog(surf)
         if self.sub == "bonfire":
             self._draw_bonfire_menu(surf)
         # toasts
-        ty = 84
+        ty = 88
         for txt, tt in self.toasts:
-            self._text(surf, txt, VW // 2, ty, 20, (235, 220, 180), center=True)
-            ty += 26
+            self._text(surf, txt, VW // 2, ty, 20, (237, 222, 182), center=True)
+            ty += 27
         # location banner
         if self.location_banner:
             txt, t = self.location_banner
             a = clamp(min(t / 0.8, (3.0 - t) / 0.8 + 0.6), 0, 1)
-            col = tuple(int(c * a) for c in (238, 222, 170))
-            self._text(surf, txt, VW // 2, 120, 44, col, bold=True, center=True)
+            col = tuple(int(c * a) for c in (240, 224, 172))
+            self._text(surf, txt, VW // 2, 116, 46, col, bold=True, center=True)
         # big banner
         if self.banner:
             txt, col, t, dur = self.banner
             a = clamp(min(1.0, t / 0.7, (dur - t) / 0.5 + 0.3), 0, 1) if dur > t else 1
             c2 = tuple(int(c * a) for c in col)
-            self._text(surf, txt, VW // 2, 132, 52, c2, bold=True, center=True)
+            self._text(surf, txt, VW // 2, 128, 54, c2, bold=True, center=True)
         if self.mode == "dead":
-            self._text(surf, "YOU DIED", VW // 2, VH // 2 - 50, 92, (150, 22, 22), bold=True, center=True)
-            self._text(surf, "the dark swallows you... press ENTER to rise at the bonfire", VW // 2, VH // 2 + 40, 20, (200, 180, 160), center=True)
+            self._text(surf, "YOU DIED", VW // 2, VH // 2 - 56, 96, (152, 24, 24), bold=True, center=True)
+            self._text(surf, "the dark swallows you... press ENTER to rise at the bonfire",
+                       VW // 2, VH // 2 + 44, 21, (202, 182, 162), center=True)
         if self.mode == "pause":
             dim = pygame.Surface((VW, VH), pygame.SRCALPHA)
-            dim.fill((4, 4, 8, 170))
+            dim.fill((4, 4, 8, 175))
             surf.blit(dim, (0, 0))
-            self._text(surf, "THE PILGRIMAGE PAUSES", VW // 2, 180, 40, (238, 222, 170), bold=True, center=True)
-            self._text(surf, "ESC / ENTER — resume", VW // 2, 250, 24, (220, 210, 190), center=True)
-            self._text(surf, "Q — abandon to title (progress is kept at bonfires)", VW // 2, 285, 20, (180, 180, 190), center=True)
-
-    def pressed_now(self):
-        return getattr(self, "_pressed", set())
+            self._text(surf, "THE PILGRIMAGE PAUSES", VW // 2, 196, 42, (240, 224, 172), bold=True, center=True)
+            self._text(surf, "ESC / ENTER — resume", VW // 2, 268, 25, (222, 212, 192), center=True)
+            self._text(surf, "Q — abandon to title (progress is kept at bonfires)", VW // 2, 304, 21, (182, 182, 192), center=True)
 
     def _draw_dialog(self, surf):
         d = self.dialog
-        box = pygame.Rect(40, VH - 150, VW - 80, 118)
-        pygame.draw.rect(surf, (14, 12, 20), box, border_radius=8)
-        pygame.draw.rect(surf, (120, 100, 58), box, 2, border_radius=8)
+        box = pygame.Rect(48, VH - 158, VW - 96, 122)
+        pygame.draw.rect(surf, (15, 13, 21), box, border_radius=9)
+        pygame.draw.rect(surf, (122, 102, 60), box, 2, border_radius=9)
         speaker, line = d["lines"][d["idx"]]
-        self._text(surf, speaker, box.x + 18, box.y + 12, 20, (232, 196, 96), bold=True)
-        # wrap
-        f = self.font(22)
+        self._text(surf, speaker, box.x + 20, box.y + 13, 21, (234, 198, 98), bold=True)
+        f = self.font(23)
         words = line.split()
         rows, cur = [], ""
         for w in words:
             test = (cur + " " + w).strip()
-            if f.size(test)[0] > box.width - 40 and cur:
+            if f.size(test)[0] > box.width - 44 and cur:
                 rows.append(cur)
                 cur = w
             else:
                 cur = test
         if cur:
             rows.append(cur)
-        yy = box.y + 42
+        yy = box.y + 44
         for r in rows[:3]:
-            surf.blit(f.render(r, True, (238, 230, 214)), (box.x + 18, yy))
-            yy += 28
+            surf.blit(f.render(r, True, (240, 232, 216)), (box.x + 20, yy))
+            yy += 29
         if d.get("choice") and d["idx"] == len(d["lines"]) - 1:
-            cx = box.x + 18
-            cy = box.y + 88
+            cx = box.x + 20
+            cy = box.y + 92
             for opt in d["choice"]:
-                self._text(surf, opt, cx, cy, 19, (245, 230, 180), bold=True)
-                cx += 340
+                self._text(surf, opt, cx, cy, 20, (247, 232, 182), bold=True)
+                cx += 360
         elif int(self.time * 2) % 2 == 0:
-            self._text(surf, "E >", box.x + box.width - 60, box.y + box.height - 26, 18, (200, 190, 160))
+            self._text(surf, "E >", box.x + box.width - 64, box.y + box.height - 28, 19, (202, 192, 162))
 
     def _draw_bonfire_menu(self, surf):
         dim = pygame.Surface((VW, VH), pygame.SRCALPHA)
-        dim.fill((6, 4, 10, 150))
+        dim.fill((6, 4, 10, 155))
         surf.blit(dim, (0, 0))
         cx, cy = VW // 2, 96
-        self._text(surf, "BONFIRE", cx, cy, 46, (255, 180, 80), bold=True, center=True)
-        self._text(surf, "memories deepen. the flame remembers you.", cx, cy + 56, 20, (210, 190, 160), center=True)
+        self._text(surf, "BONFIRE", cx, cy, 48, (255, 182, 82), bold=True, center=True)
+        self._text(surf, "memories deepen. the flame remembers you.", cx, cy + 58, 21, (212, 192, 162), center=True)
         rows = [
-            ("1", "VITALITY — life", self.vit, self.level_cost("vit"), f"+24 HP  ->  {self.hp_max()}"),
-            ("2", "STRENGTH — damage", self.str_, self.level_cost("str"), f"light {self.dmg_light()} · heavy {self.dmg_heavy()}"),
-            ("3", "ENDURANCE — stamina", self.end, self.level_cost("end"), f"stamina  ->  {self.stam_max()}"),
+            ("1", "VITALITY — life", self.vit, self.level_cost("vit"), f"+24 HP  ->  {self.hp_max() + 24}"),
+            ("2", "STRENGTH — damage", self.str_, self.level_cost("str"), f"light {self.dmg_light() + 3} · heavy {self.dmg_heavy() + 6}"),
+            ("3", "ENDURANCE — stamina", self.end, self.level_cost("end"), f"stamina  ->  {self.stam_max() + 9}"),
         ]
-        yy = cy + 120
+        yy = cy + 118
         for key, label, lvl, cost, note in rows:
             afford = self.souls >= cost
-            col = (240, 225, 190) if afford else (150, 140, 130)
-            self._text(surf, f"[{key}] {label}", cx - 300, yy, 26, col, bold=True)
-            self._text(surf, f"lv {lvl}", cx + 60, yy, 22, (200, 190, 160))
-            self._text(surf, f"{cost} souls" + ("" if afford else "  (not enough)"), cx + 160, yy, 24, (232, 196, 96) if afford else (150, 140, 130))
-            self._text(surf, note, cx - 300, yy + 30, 17, (170, 165, 170))
-            yy += 70
-        self._text(surf, f"souls carried: {self.souls}", cx, yy + 6, 24, (232, 196, 96), bold=True, center=True)
-        self._text(surf, "E / ESC — rise from the flame", cx, yy + 44, 20, (200, 190, 170), center=True)
-
-    def _draw_title(self, surf):
-        # backdrop corridor
-        tmp = pygame.Surface((VW, VH))
-        scene.draw_corridor(tmp, "crypt", {"front": "fog"}, self.time, seed=7)
-        surf.blit(tmp, (0, 0))
-        dim = pygame.Surface((VW, VH), pygame.SRCALPHA)
-        dim.fill((4, 4, 10, 110))
-        surf.blit(dim, (0, 0))
-        self._text(surf, "THE LAST", VW // 2, 96, 84, (238, 222, 170), bold=True, center=True)
-        self._text(surf, "TESTAMENT", VW // 2, 182, 84, (238, 222, 170), bold=True, center=True)
-        self._text(surf, "Omid Dana stole the book that binds heaven. Go take it back.",
-                   VW // 2, 286, 22, (205, 195, 180), center=True)
-        if self.has_save:
-            self._text(surf, "ENTER — continue the pilgrimage", VW // 2, 340, 28, (255, 205, 110), bold=True, center=True)
-            self._text(surf, "BACKSPACE — begin anew (old soul erased)", VW // 2, 378, 20, (190, 180, 170), center=True)
-        else:
-            self._text(surf, "ENTER — begin the pilgrimage", VW // 2, 348, 30, (255, 205, 110), bold=True, center=True)
-        ctrl = [
-            "W A S D — move & turn      MOUSE / J K — strike / heavy strike",
-            "SHIFT — guard   SPACE — roll   R — drink estus   E — interact",
-            "1·2·3 at bonfires — grow stronger      M — mute",
-        ]
-        yy = 430
-        for line in ctrl:
-            self._text(surf, line, VW // 2, yy, 19, (180, 180, 185), center=True)
-            yy += 26
-        self._text(surf, "death is only a delay. your souls lie where you fell.",
-                   VW // 2, VH - 34, 18, (150, 140, 130), center=True)
+            col = (242, 227, 192) if afford else (152, 142, 132)
+            self._text(surf, f"[{key}] {label}", cx - 310, yy, 27, col, bold=True)
+            self._text(surf, f"lv {lvl}", cx + 70, yy, 23, (202, 192, 162))
+            self._text(surf, f"{cost} souls" + ("" if afford else "  (not enough)"), cx + 170, yy, 25,
+                       (234, 198, 98) if afford else (152, 142, 132))
+            self._text(surf, note, cx - 310, yy + 31, 18, (172, 167, 172))
+            yy += 72
+        self._text(surf, f"souls carried: {self.souls}", cx, yy + 8, 25, (234, 198, 98), bold=True, center=True)
+        self._text(surf, "E / ESC — rise from the flame", cx, yy + 46, 21, (202, 192, 172), center=True)
 
     def _draw_win(self, surf):
-        dim = pygame.Surface((VW, VH))
-        scene.draw_arena(dim, "castle", "omid", self.time, seed=3)
-        surf.blit(dim, (0, 0))
+        tmp = pygame.Surface((VW, VH))
+        A.draw_backdrop(tmp, "castle", 400, self.time, seed=9)
+        A.draw_floor(tmp, "castle", 400, self.time, seed=9)
+        A.draw_character(tmp, "player", 860, GROUND, 1, "idle", self.time, 0.5, scale=1.5)
+        A.draw_character(tmp, "reza", 760, GROUND, 1, "idle", self.time + 1, 0.5, scale=1.4)
+        surf.blit(tmp, (0, 0))
         ov = pygame.Surface((VW, VH), pygame.SRCALPHA)
-        ov.fill((6, 6, 12, 150))
+        ov.fill((6, 6, 12, 140))
         surf.blit(ov, (0, 0))
-        self._text(surf, "THE LAST TESTAMENT", VW // 2, 140, 54, (255, 220, 120), bold=True, center=True)
-        self._text(surf, "RESTORED", VW // 2, 205, 54, (255, 220, 120), bold=True, center=True)
+        self._text(surf, "THE LAST TESTAMENT", VW // 2, 132, 56, (255, 222, 122), bold=True, center=True)
+        self._text(surf, "RESTORED", VW // 2, 200, 56, (255, 222, 122), bold=True, center=True)
         self._text(surf, "Prince Reza walks free into a dawn that remembers his name.",
-                   VW // 2, 290, 24, (230, 220, 200), center=True)
+                   VW // 2, 288, 25, (232, 222, 202), center=True)
         self._text(surf, "Omid Dana's jester still tells jokes to the fog. Some say the fog laughs.",
-                   VW // 2, 322, 20, (190, 185, 180), center=True)
+                   VW // 2, 322, 21, (192, 187, 182), center=True)
         stats = f"deaths {self.deaths} · souls carried {self.souls} · time {int(self.playtime // 60)}:{int(self.playtime % 60):02d}"
-        self._text(surf, stats, VW // 2, 380, 22, (220, 205, 170), center=True)
-        self._text(surf, "ENTER — title", VW // 2, 440, 24, (255, 205, 110), bold=True, center=True)
+        self._text(surf, stats, VW // 2, 382, 23, (222, 207, 172), center=True)
+        self._text(surf, "ENTER — title", VW // 2, 442, 25, (255, 207, 112), bold=True, center=True)
 
 
 def main():
     pygame.init()
-    size = (1280, 720)
-    screen = pygame.display.set_mode(size)
+    screen = pygame.display.set_mode((VW, VH))
     pygame.display.set_caption("The Last Testament")
     canvas = pygame.Surface((VW, VH))
     game = Game()
@@ -2159,7 +2001,6 @@ def main():
         game.sfx = None
     clock = pygame.time.Clock()
     running = True
-    prev_mouse = (False, False)
     while running:
         dt = min(clock.tick(60) / 1000.0, 0.05)
         held, pressed = set(), set()
@@ -2167,59 +2008,54 @@ def main():
             if ev.type == pygame.QUIT:
                 running = False
             elif ev.type == pygame.KEYDOWN:
-                if ev.key == pygame.K_w or ev.key == pygame.K_UP:
-                    pressed.add("fwd_tap")
-                if ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                k = ev.key
+                if k in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     pressed.add("confirm")
-                if ev.key == pygame.K_ESCAPE:
+                if k == pygame.K_ESCAPE:
                     pressed.add("cancel")
-                if ev.key == pygame.K_e:
+                if k in (pygame.K_e, pygame.K_f):
                     pressed.add("interact")
-                    pressed.add("advance")
-                if ev.key == pygame.K_r:
+                if k == pygame.K_r:
                     pressed.add("estus")
-                if ev.key == pygame.K_SPACE:
-                    pressed.add("roll")
-                if ev.key == pygame.K_j:
+                if k in (pygame.K_SPACE, pygame.K_w, pygame.K_UP):
+                    pressed.add("jump")
+                if k in (pygame.K_j, pygame.K_z):
                     pressed.add("attack")
-                if ev.key == pygame.K_k:
+                if k in (pygame.K_k, pygame.K_x):
                     pressed.add("heavy")
-                if ev.key == pygame.K_m:
+                if k == pygame.K_LSHIFT or k == pygame.K_RSHIFT:
+                    pressed.add("roll")
+                if k == pygame.K_m:
                     pressed.add("mute")
-                if ev.key == pygame.K_q:
+                if k == pygame.K_q:
                     pressed.add("quit")
-                if ev.key == pygame.K_BACKSPACE:
+                if k == pygame.K_BACKSPACE:
                     pressed.add("newgame")
-                if ev.key == pygame.K_1:
+                if k == pygame.K_1:
                     pressed.add("num1")
-                if ev.key == pygame.K_2:
+                if k == pygame.K_2:
                     pressed.add("num2")
-                if ev.key == pygame.K_3:
+                if k == pygame.K_3:
                     pressed.add("num3")
+                if k in (pygame.K_a, pygame.K_LEFT):
+                    pressed.add("left_tap")
+                if k in (pygame.K_d, pygame.K_RIGHT):
+                    pressed.add("right_tap")
             elif ev.type == pygame.MOUSEBUTTONDOWN:
                 if ev.button == 1:
                     pressed.add("attack")
                 elif ev.button == 3:
                     pressed.add("heavy")
         keys = pygame.key.get_pressed()
-        if keys[pygame.K_w] or keys[pygame.K_UP]:
-            held.add("fwd")
-        if keys[pygame.K_s] or keys[pygame.K_DOWN]:
-            held.add("back")
         if keys[pygame.K_a] or keys[pygame.K_LEFT]:
-            held.add("turnl")
+            held.add("left")
         if keys[pygame.K_d] or keys[pygame.K_RIGHT]:
-            held.add("turnr")
-        if keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]:
+            held.add("right")
+        if keys[pygame.K_l] or keys[pygame.K_c] or keys[pygame.K_LCTRL] or keys[pygame.K_RCTRL]:
             held.add("block")
-        mouse = pygame.mouse.get_pressed()
-        if mouse[0]:
-            held.add("attack_hold")
-        game._pressed = pressed
         game.step(dt, held, pressed)
         game.render(canvas)
-        scaled = pygame.transform.scale(canvas, size)
-        screen.blit(scaled, (0, 0))
+        screen.blit(canvas, (0, 0))
         pygame.display.flip()
     pygame.quit()
 

@@ -1,5 +1,5 @@
 @echo off
-REM Build a single-file Windows exe for The Last Testament (first-person).
+REM Build a single-file Windows exe for The Last Testament (2D Souls-like).
 REM Requires Python 3.10+ on PATH (https://www.python.org/downloads/).
 setlocal
 cd /d "%~dp0"
