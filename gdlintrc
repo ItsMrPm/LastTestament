@@ -1,8 +1,0 @@
-format: default
-disable:
-  - trailing-whitespace
-  - max-line-length
-  - class-definitions-order
-  - max-public-methods
-  - max-returns
-  - max-file-lines
