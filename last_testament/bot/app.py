@@ -31,8 +31,11 @@ def build_dispatcher():
     from .handlers import build_router
 
     settings = load_settings()
-    if not settings.bot_token:
-        raise SystemExit("BOT_TOKEN is not set. Get one from @BotFather and export it (see .env.example).")
+    if not settings.bot_token or "replace-with-token-from-BotFather" in settings.bot_token:
+        raise SystemExit(
+            "BOT_TOKEN تنظیم نشده. در پوشهٔ اصلی پروژه فایل .env بساز (کپی .env.example) "
+            "و خط BOT_TOKEN=توکن-واقعی-از-BotFather را بگذار."
+        )
     repo = Repository(settings.database_url)
     game = GameService(repo)
     groups = GroupBossService(repo, game)
